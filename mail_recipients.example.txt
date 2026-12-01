@@ -1,0 +1,12 @@
+# Who gets the "RICHAMP files ready" email after each pipeline run.
+#
+# Copy this file to mail_recipients.txt (same folder) and put the real
+# addresses there. mail_recipients.txt is not tracked by git, because this
+# repository is public.
+#
+# One address per line. Anything after # is a comment, so put # in front of
+# an address to stop emails to it for a while. Blank lines are ignored.
+# Keep the list short (Unity allows a few emails to a few users).
+
+first.person@uri.edu
+# second.person@gmail.com    (paused)

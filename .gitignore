@@ -71,3 +71,6 @@ MeetingNotes/
 
 # model meshes and setups (large; RICHAMP ADCIRC, HSOFS NE mesh, NOAA STOFS-2D-Global inputs)
 /Models/
+
+# email recipients (real addresses; the repository is public)
+mail_recipients.txt
