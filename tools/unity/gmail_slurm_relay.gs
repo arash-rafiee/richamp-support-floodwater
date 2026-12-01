@@ -24,19 +24,20 @@
 const CONFIG = {
   recipients: ['arash_rafiee@uri.edu'],        // add colleagues here
   testRecipient: 'arash_rafiee@uri.edu',       // used by testWithLatest()
-  senderName: 'RICHAMP Unity notifier',
-  subjectPrefix: 'RICHAMP',
+  senderName: 'RICHAMP Unity notifier (Gmail backup)',
+  subjectPrefix: 'RICHAMP post-processing',
   // Relay only these final states; [] relays everything (including "Began" mails).
   states: ['COMPLETED', 'FAILED', 'TIMEOUT', 'CANCELLED', 'OUT_OF_MEMORY', 'NODE_FAIL'],
   // Relay only jobs whose name contains one of these (case-insensitive); [] = all jobs.
-  nameContains: [],
+  // 'pst_init' = the pipeline's post-processing job (richamp_scale_and_subset_post_init.scr).
+  nameContains: ['pst_init'],
   searchQuery: 'from:jobs@unity.rc.umass.edu newer_than:2d',
   minutes: 5,
 };
 
 const FIELDS = ['ID', 'Name', 'Partition', 'Nodes', 'Start', 'End', 'Elapsed',
                 'Exit Code', 'Exit state', 'Node List', 'Work dir', 'Std out',
-                'Maximum memory usage per node'];
+                'Maximum memory usage per node', 'Comment'];
 
 /** Main entry point, run by the time trigger. */
 function relaySlurmEmails() {
@@ -82,32 +83,45 @@ function wanted(job) {
 /** Edit this to change the text of the email your recipients get. */
 function compose(job) {
   const ok = job.state === 'COMPLETED' && /^0(:0)?$/.test(job['Exit Code'] || '0');
-  const subject = `${CONFIG.subjectPrefix}: ${job.Name || 'job ' + job.ID} ${ok ? 'finished' : job.state}`;
+  const subject = `${CONFIG.subjectPrefix} ${ok ? 'finished' : job.state} (job ${job.ID})`;
+  const ready = (job.Comment.match(/Files ready at:\s*(\S+)/) || [])[1];
   const lines = [
     'Hello,',
     '',
-    ok ? `The RICHAMP run "${job.Name}" on Unity finished successfully.`
-       : `The RICHAMP run "${job.Name}" on Unity ended with state ${job.state}. Please check it.`,
+    ok ? 'The RICHAMP post-processing job on Unity finished successfully.'
+       : `The RICHAMP post-processing job on Unity ended with state ${job.state}. ` +
+         'The run files may be missing or incomplete; please check it.',
     '',
+    `Run folder:  ${ready || '(not reported; the job may have stopped before copying the files)'}`,
     `Job ID:      ${job.ID}`,
     `State:       ${job.state}   (exit code ${job['Exit Code']})`,
     `Started:     ${job.Start}`,
     `Ended:       ${job.End}`,
     `Run time:    ${job.Elapsed}`,
     `Partition:   ${job.Partition}   nodes: ${job.Nodes}   (${job['Node List']})`,
-    `Folder:      ${job['Work dir']}`,
+    `Work dir:    ${job['Work dir']}`,
     '',
-    'This message was sent automatically from the Unity Slurm notification.',
+    'This is the Gmail backup notification, made automatically from the Unity Slurm email.',
   ];
   return {subject, body: lines.join('\n')};
 }
 
 /** Send the summary of the latest Slurm email to yourself only. */
 function testWithLatest() {
-  const threads = GmailApp.search(CONFIG.searchQuery.replace(/newer_than:\S+/, ''), 0, 1);
-  if (!threads.length) throw new Error('No Slurm email found in this mailbox.');
-  const msgs = threads[0].getMessages();
-  const mail = compose(parseSlurm(msgs[msgs.length - 1]));
+  // newest Slurm email whose job name passes CONFIG.nameContains (any state)
+  const threads = GmailApp.search(CONFIG.searchQuery.replace(/newer_than:\S+/, ''), 0, 100);
+  let job = null;
+  for (const t of threads) {
+    const msgs = t.getMessages();
+    for (let i = msgs.length - 1; i >= 0 && !job; i--) {
+      const j = parseSlurm(msgs[i]);
+      if (!CONFIG.nameContains.length ||
+          CONFIG.nameContains.some(s => j.Name.toLowerCase().includes(s.toLowerCase()))) job = j;
+    }
+    if (job) break;
+  }
+  if (!job) throw new Error('No matching Slurm email found in this mailbox.');
+  const mail = compose(job);
   GmailApp.sendEmail(CONFIG.testRecipient, '[TEST] ' + mail.subject, mail.body,
                      {name: CONFIG.senderName});
   Logger.log(mail.subject + '\n\n' + mail.body);
