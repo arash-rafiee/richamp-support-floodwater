@@ -227,9 +227,13 @@ echo "Run files in $run_dir"
 scontrol update JobId=$SLURM_JOBID Comment="Track: ${track}, Files ready at: ${run_dir}"
 
 # email that the run's files are ready (tools/unity/send_mail.py; no account needed).
-# Recipients: RICHAMP_MAIL_TO (comma-separated) if set, else the default list below.
+# Recipients: RICHAMP_MAIL_TO (comma-separated) if set, else $POSTHOME/mail_recipients.txt
+# (one address per line, # for comments; not in git, see mail_recipients.example.txt).
 # A failed email only prints a message; it never stops the pipeline.
-mail_to=${RICHAMP_MAIL_TO:-arash_rafiee@uri.edu,rafiee.ad@gmail.com}
+mail_to=${RICHAMP_MAIL_TO:-$(sed 's/#.*//' $postprocessdir/mail_recipients.txt 2>/dev/null | tr -s ' \t\r' '\n' | grep '@' | paste -sd, -)}
+if [[ -z $mail_to ]]; then
+    echo "No email recipients (set RICHAMP_MAIL_TO or fill $postprocessdir/mail_recipients.txt); no email sent"
+else
 mail_body="RICHAMP post-processing has finished and the files are ready.
 
 Run:        ${run_name}
@@ -243,6 +247,7 @@ Files:
 $(ls -1 $run_dir 2>/dev/null | sed 's/^/  /')"
 python3 $postprocessdir/tools/unity/send_mail.py -s "RICHAMP files ready: ${run_name}" -m "$mail_body" -t "$mail_to" \
     || echo "Email notification failed; files are still in $run_dir"
+fi
 
 echo "\"finish\" : \"[$(date +'%Y-%h-%d-T%H:%M:%S%z')]\", \"jobid\" : \"${SLURM_JOBID}\"" > $targetScript.finish # <-OVERWRITE
 echo "[$(date +'%Y-%h-%d-T%H:%M:%S%z')] The batch job for $targetScript has finished." >> $logfile
