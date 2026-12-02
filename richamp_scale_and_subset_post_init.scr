@@ -234,19 +234,10 @@ mail_to=${RICHAMP_MAIL_TO:-$(sed 's/#.*//' $postprocessdir/mail_recipients.txt 2
 if [[ -z $mail_to ]]; then
     echo "No email recipients (set RICHAMP_MAIL_TO or fill $postprocessdir/mail_recipients.txt); no email sent"
 else
-mail_body="RICHAMP post-processing has finished and the files are ready.
-
-Run:        ${run_name}
-Forcing:    ${forcing}
-Track:      ${track}
-Folder:     ${run_dir}
-Slurm job:  ${SLURM_JOBID} on $(hostname)
-Finished:   $(date -u +'%Y-%m-%d %H:%M UTC')
-
-Files:
-$(ls -1 $run_dir 2>/dev/null | sed 's/^/  /')"
-python3 $postprocessdir/tools/unity/send_mail.py -s "RICHAMP files ready: ${run_name}" -m "$mail_body" -t "$mail_to" \
-    || echo "Email notification failed; files are still in $run_dir"
+    # subject and text come from tools/unity/forecast_email.py (first line = subject)
+    mail_text=$(python3 $postprocessdir/tools/unity/forecast_email.py "$run_name" "$run_dir")
+    python3 $postprocessdir/tools/unity/send_mail.py -s "${mail_text%%$'\n'*}" -m "${mail_text#*$'\n'}" -t "$mail_to" \
+        || echo "Email notification failed; files are still in $run_dir"
 fi
 
 echo "\"finish\" : \"[$(date +'%Y-%h-%d-T%H:%M:%S%z')]\", \"jobid\" : \"${SLURM_JOBID}\"" > $targetScript.finish # <-OVERWRITE
