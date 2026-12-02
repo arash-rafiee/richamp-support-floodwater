@@ -22,10 +22,11 @@
  */
 
 const CONFIG = {
-  recipients: ['arash_rafiee@uri.edu'],        // add colleagues here
+  recipients: ['arash_rafiee@uri.edu'],        // "Forecast Ready" email; add colleagues here
+  failureRecipients: ['arash_rafiee@uri.edu'], // "Forecast Delayed" email (job failed / no files)
   testRecipient: 'arash_rafiee@uri.edu',       // used by testWithLatest()
-  senderName: 'RICHAMP Unity notifier (Gmail backup)',
-  subjectPrefix: 'RICHAMP post-processing',
+  senderName: 'RICHAMP Unity notifier',
+  signature: 'Sincerely,\nArash Rafiee',
   // Relay only these final states; [] relays everything (including "Began" mails).
   states: ['COMPLETED', 'FAILED', 'TIMEOUT', 'CANCELLED', 'OUT_OF_MEMORY', 'NODE_FAIL'],
   // Relay only jobs whose name contains one of these (case-insensitive); [] = all jobs.
@@ -51,8 +52,8 @@ function relaySlurmEmails() {
       const job = parseSlurm(msg);
       if (!wanted(job)) return;
       const mail = compose(job);
-      GmailApp.sendEmail(CONFIG.recipients.join(','), mail.subject, mail.body,
-                         {name: CONFIG.senderName});
+      const to = mail.ready ? CONFIG.recipients : CONFIG.failureRecipients;
+      GmailApp.sendEmail(to.join(','), mail.subject, mail.body, {name: CONFIG.senderName});
     });
   });
   cleanup(props);
@@ -80,19 +81,61 @@ function wanted(job) {
   return true;
 }
 
-/** Edit this to change the text of the email your recipients get. */
+/**
+ * Words for a run folder name; same wording as tools/unity/forecast_email.py (change both together).
+ *   GFS_20261123_18Z -> November 23 2026 18Z GFS Cycle;  NHC_20260725_Advisory03 -> NHC Advisory 03 July 25 2026
+ */
+function describeRun(name) {
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+                  'September', 'October', 'November', 'December'];
+  let rerun = '';
+  const v = name.match(/_V(\d+)$/);
+  if (v) { rerun = ` (rerun ${Number(v[1])})`; name = name.slice(0, v.index); }
+  const date = s => ({m: MONTHS[Number(s.slice(4, 6)) - 1], d: Number(s.slice(6, 8)), y: s.slice(0, 4)});
+  let m = name.match(/^NHC_(\d{8})_Advisory(\w+)$/);
+  if (m) {
+    const t = date(m[1]);
+    return {subject: `NHC Advisory ${m[2]} ${t.m} ${t.d} ${t.y}${rerun}`,
+            body: `the NHC Advisory ${m[2]} forecast of ${t.m} ${t.d}, ${t.y}${rerun}`};
+  }
+  m = name.match(/^([A-Z]+)_(\d{8})_(\d{2})Z$/);
+  if (m && m[1] !== 'RUN') {
+    const t = date(m[2]);
+    return {subject: `${t.m} ${t.d} ${t.y} ${m[3]}Z ${m[1]} Cycle${rerun}`,
+            body: `the ${t.m} ${t.d}, ${t.y}, ${m[3]}Z ${m[1]} cycle${rerun}`};
+  }
+  return {subject: name + rerun, body: `run ${name}${rerun}`};
+}
+
+/**
+ * Job finished and reported its run folder -> the same "Forecast Ready" email as Unity sends,
+ * marked as the Gmail backup copy (mail.ready = true, goes to CONFIG.recipients).
+ * Otherwise -> "Forecast Delayed" with the job details (goes to CONFIG.failureRecipients).
+ */
 function compose(job) {
   const ok = job.state === 'COMPLETED' && /^0(:0)?$/.test(job['Exit Code'] || '0');
-  const subject = `${CONFIG.subjectPrefix} ${ok ? 'finished' : job.state} (job ${job.ID})`;
   const ready = (job.Comment.match(/Files ready at:\s*(\S+)/) || [])[1];
+  if (ok && ready) {
+    const w = describeRun(ready.replace(/\/+$/, '').split('/').pop());
+    return {
+      ready: true,
+      subject: `RICHAMP Forecast Ready - ${w.subject}`,
+      body: ['Hello all,', '',
+             `The forecast results for ${w.body} are ready. You can find the dashboard files ` +
+             'in the following directory on Unity:', '', ready, '', CONFIG.signature, '',
+             '(This message was sent automatically when the forecast finished.)',
+             '(Backup copy sent through Gmail.)'].join('\n'),
+    };
+  }
+  const subject = `RICHAMP Forecast Delayed - post-processing job ${job.ID} ended with ${job.state}`;
   const lines = [
     'Hello,',
     '',
-    ok ? 'The RICHAMP post-processing job on Unity finished successfully.'
-       : `The RICHAMP post-processing job on Unity ended with state ${job.state}. ` +
-         'The run files may be missing or incomplete; please check it.',
+    `The RICHAMP post-processing job on Unity ended with state ${job.state}` +
+      (ready ? '.' : ' and did not report a run folder.') +
+      ' The dashboard files may be missing or incomplete; please check it.',
     '',
-    `Run folder:  ${ready || '(not reported; the job may have stopped before copying the files)'}`,
+    `Run folder:  ${ready || '(not reported)'}`,
     `Job ID:      ${job.ID}`,
     `State:       ${job.state}   (exit code ${job['Exit Code']})`,
     `Started:     ${job.Start}`,
@@ -101,9 +144,9 @@ function compose(job) {
     `Partition:   ${job.Partition}   nodes: ${job.Nodes}   (${job['Node List']})`,
     `Work dir:    ${job['Work dir']}`,
     '',
-    'This is the Gmail backup notification, made automatically from the Unity Slurm email.',
+    'This message was sent automatically through Gmail from the Unity Slurm email.',
   ];
-  return {subject, body: lines.join('\n')};
+  return {ready: false, subject, body: lines.join('\n')};
 }
 
 /** Send the summary of the latest Slurm email to yourself only. */
