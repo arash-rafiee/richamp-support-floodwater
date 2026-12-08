@@ -37,7 +37,7 @@ const CONFIG = {
   searchQuery: 'from:jobs@unity.rc.umass.edu newer_than:2d',
   minutes: 1,   // how often the trigger runs; Apps Script allows 1, 5, 10, 15 or 30 (rerun install after a change)
   // "RICHAMP Check Graphs" emails from Unity: their attachments are saved to Google Drive in
-  // <checkFolder>/<run folder name>/ (zip attachments are unpacked into a subfolder of the same name).
+  // <checkFolder>/<run folder name>/.
   checkQuery: 'from:arash_rafiee_uri_edu@unity.rc.umass.edu subject:"RICHAMP Check Graphs" ' +
               'has:attachment newer_than:2d in:anywhere',
   checkFolder: 'RICHAMP Check Graphs',
@@ -75,7 +75,6 @@ function relaySlurmEmails() {
  * Save the attachments of new "RICHAMP Check Graphs" emails to Google Drive:
  * <CONFIG.checkFolder>/<run folder name>/, e.g. RICHAMP Check Graphs/GFS_20261123_18Z/.
  * The run folder name comes from the "Run folder: <path>" line of the email (tools/unity/check_email.py).
- * A .zip attachment (e.g. wind_graphs.zip) is unpacked into a subfolder named after it (wind_graphs/).
  * With Google Drive for desktop the folder also appears on your computer.
  */
 function saveCheckGraphs(props) {
@@ -90,16 +89,7 @@ function saveCheckGraphs(props) {
       const runName = (runDir.replace(/\/+$/, '').split('/').pop() || 'unknown_run')
                         .replace(/[^\w.-]/g, '_');
       const folder = subfolder(subfolder(DriveApp.getRootFolder(), CONFIG.checkFolder), runName);
-      msg.getAttachments().forEach(att => {
-        const name = att.getName();
-        if (/\.zip$/i.test(name)) {
-          const into = subfolder(folder, name.replace(/\.zip$/i, ''));
-          Utilities.unzip(att.copyBlob().setContentType('application/zip'))
-            .forEach(b => into.createFile(b.setName(b.getName().split('/').pop())));
-        } else {
-          folder.createFile(att.copyBlob().setName(name));
-        }
-      });
+      msg.getAttachments().forEach(att => folder.createFile(att.copyBlob().setName(att.getName())));
       props.setProperty(key, String(Date.now()));   // mark after saving: a failed save is retried
       console.log('Saved check graphs to Drive: ' + CONFIG.checkFolder + '/' + runName);
     });

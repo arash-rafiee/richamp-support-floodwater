@@ -758,17 +758,19 @@ def drawWindBarbGrid(ax, times, u, v, valid):
     days = sorted(set(dayStarts))
     centres = {}
     for column, day in enumerate(days):
-        inDay = [t for t, d in zip(times, dayStarts) if d == day]
         left = mdates.date2num(max(day, start))
         right = mdates.date2num(min(day + timedelta(days=1), end))
-        middle = day + timedelta(hours=12) if len(inDay) >= 24 else inDay[0] + (inDay[-1] - inDay[0]) / 2
-        centres[day] = mdates.date2num(middle)
+        if right - left < 1 / 24:    # e.g. a run that ends at 00Z: no column for that last instant
+            continue
+        # barbs in the middle of the part of the day that is shown: noon for a whole day, and inside
+        # the plot for the part days at the start and end (never on the edge, where they were cut off)
+        centres[day] = (left + right) / 2
         for row in range(len(WIND_BARB_HOURS)):
             ax.add_patch(Rectangle((left, row - 0.5), right - left, 1, zorder=0, lw=0.5, edgecolor=WIND_GRID_LINE,
                                    facecolor=WIND_CELL_SHADES[(column + row) % 2]))
     xs, ys, us, vs = [], [], [], []
     for k, t in enumerate(times):
-        if t.hour in WIND_BARB_HOURS and t.minute == 0 and valid[k]:
+        if t.hour in WIND_BARB_HOURS and t.minute == 0 and valid[k] and dayStarts[k] in centres:
             xs.append(centres[dayStarts[k]])
             ys.append(WIND_BARB_HOURS.index(t.hour))
             us.append(u[k])
@@ -3213,6 +3215,7 @@ class Grapher:
                 plt.close()
         statisticsCsvRows = []
         surgeCsvRows = []
+        waterSeriesCsvRows = []
         for index in range(numberOfWaterDatapoints):
             if(len(self.datapointsWaters) > 0):
                 if(self.plotPredictions and self.tidewaterExists):
@@ -3277,6 +3280,16 @@ class Grapher:
                             ax.plot(self.tideDatapointsPredictionTimes[index], self.tideDatapointsPredictionWaters[index], label="NOAA Predicted Tide", color="0.45", linestyle=":", linewidth=lineWidth)
                     stationName = self.tideLabels[index]
                     stationId = self.tideIds[index] if index < len(self.tideIds) else ""
+                    # the same series as on this graph, for water_timeseries.csv
+                    plotted = [(label, times, values) for label, times, values, style in modelSeries]
+                    if(self.tideExists):
+                        plotted.append((self.obsLabelFor(index), self.tideDatapointsTimes[index], self.tideDatapointsWaters[index]))
+                        if((self.plotPredictions or surgeSeries) and hasPrediction):
+                            plotted.append(("NOAA Predicted Tide", self.tideDatapointsPredictionTimes[index],
+                                            self.tideDatapointsPredictionWaters[index]))
+                    for label, times, values in plotted:
+                        for t, value in zip(times, values):
+                            waterSeriesCsvRows.append([stationName, stationId, label, t, value])
                     maxElevation = str(round(max(self.datapointsWaters[index]), 2))
 
                     title = self.titlePrefix + stationName
@@ -3342,19 +3355,8 @@ class Grapher:
                         drawStatisticsTable(statisticsAx, tableRows, self.obsLabelFor(index))
                     fig.savefig(graph_directory + stationName + '_water.png', dpi=200, facecolor="white", bbox_inches='tight', pad_inches=0.05)
                     plt.close()
-                
-
-                if(self.tideExists):
-                    fig, ax = plt.subplots(figsize=(16,9))
-                    ax.plot(self.tideDatapointsTimes[index], self.tideDatapointsWaters[index], label="Station")
-                    ax.legend(loc="upper left")
-                    ax.format_xdata = mdates.DateFormatter('%d')
-                    stationName = self.tideLabels[index]
-                    plt.title(self.titlePrefix + stationName + " station water depth")
-#                     plt.xlabel("Start: " + self.waterStartDate.strftime(self.DATE_FORMAT))
-                    plt.ylabel("depth (meters)")
-                    plt.savefig(graph_directory + stationName + '_station_water.png')
-                    plt.close()
+                # (the separate "<station>_station_water.png" graph of the observed water level alone was
+                #  removed: the observations are already on the <station>_water.png graph)
         if statisticsCsvRows:
             # The same numbers as the tables under the station plots, all stations in one file
             import csv
@@ -3373,6 +3375,22 @@ class Grapher:
                 writer.writerow(["station", "station_id", "model", "highest_surge_" + unit, "time_utc"])
                 for station, stationId, label, peak, peakTime in surgeCsvRows:
                     writer.writerow([station, stationId, label, f"{peak * factor:.4f}", f"{peakTime:%Y-%m-%d %H:%M}"])
+        if waterSeriesCsvRows:
+            # The water levels drawn on each <station>_water.png (model runs, STOFS, observed, predicted
+            # tide), one row per value, all stations in one file
+            import csv
+            def timeText(t):
+                if hasattr(t, "strftime"):
+                    return t.strftime("%Y-%m-%d %H:%M:%S")
+                return str(np.datetime_as_string(np.datetime64(t, "s"))).replace("T", " ")
+            with open(graph_directory + "water_timeseries.csv", "w", newline="") as seriesFile:
+                writer = csv.writer(seriesFile)
+                unit, factor = ("ft", FEET_PER_METER) if imperial() else ("m", 1.0)
+                writer.writerow(["station", "station_id", "series", "time_utc", "water_level_" + unit])
+                for station, stationId, label, t, value in waterSeriesCsvRows:
+                    value = float(value)
+                    writer.writerow([station, stationId, label, timeText(t),
+                                     f"{value * factor:.4f}" if np.isfinite(value) else ""])
 #         No loop because no timeseries
         if(len(self.datapointsElevation) > 0):
             fig, ax = plt.subplots(figsize=(16,13))
@@ -3571,41 +3589,8 @@ class Grapher:
             plt.close(fig)
             
 #         Graph water values on top of each other
-        if len(self.datapointsWaters) > 0:
-            fig, ax = plt.subplots(figsize=(16, 9))
-    
-            for index in range(numberOfWaterDatapoints):
-                if(not np.isnan(np.min(self.datapointsWaters[index]))):
-                    stationName = self.tideLabels[index]
-                    # Plot forecast data for each station
-                    ax.plot(self.waterTimes, self.datapointsWaters[index], label=f"Forecast {stationName}")
-                    
-                    if(self.stillwaterExists):
-                        ax.plot(self.stillwaterTimes, self.datapointsStillwaters[index], label="Forecast")
-                        
-                    if(self.tidewaterExists):
-                        ax.plot(self.tidewaterTimes, self.datapointsTidewaters[index], label="Forecast")
-                    # Plot tide data if available
-                    if self.tideExists:
-                        ax.plot(self.tideDatapointsTimes[index], self.tideDatapointsWaters[index], label=f"Station {stationName}")
-                    
-                    # Note: Prediction data plotting is commented out in the original code, so it remains commented here:
-                    # ax.plot(self.tideDatapointsPredictionTimes[index], self.tideDatapointsPredictionWaters[index], label=f"Prediction {stationName}")
-
-            # Configure the plot
-            ax.legend(loc="upper left", ncol=2, bbox_to_anchor=(1, 1))
-            ax.format_xdata = mdates.DateFormatter('%d')
-            plt.xticks(fontsize=12)
-            plt.yticks(fontsize=12)
-    
-            # Since we're plotting multiple stations, we'll use a more general title
-            plt.title(self.titlePrefix + "Water Elevation for All Stations", fontsize=18)
-            plt.xlabel("Date", fontsize=14)
-            plt.ylabel("Elevation (meters)", fontsize=14)
-    
-            plt.tight_layout()
-            plt.savefig(graph_directory + 'all_stations_water.png')
-            plt.close()
+        # (the all_stations_water.png graph of every station on one axis was removed; the values are in
+        #  water_timeseries.csv)
 
         
 #         Graph values generated by GetRunup step

@@ -80,7 +80,8 @@ mkdir -p $run_dir
 rm -rf graphs
 checkWind=""
 if [ -f $RICHAMP_INDIR/fort.74.nc ]; then
-    checkWind="--fort74Exists true --wind $RICHAMP_INDIR/fort.74.nc"
+    # --windFigureExists: one wind figure per station (<station>_wind.png: speed, direction, barbs, wind rose)
+    checkWind="--fort74Exists true --wind $RICHAMP_INDIR/fort.74.nc --windFigureExists true"
 fi
 checkArgs="--tempDir $POST_TEMP_DIR/check/ --backgroundChoice $BACKGROUND_CHOICE --stations $WIND_STATIONS --waterExists true --water $RICHAMP_INDIR/fort.63.nc --surgeExists true --stofs auto $checkWind"
 echo "[$(date +'%Y-%h-%d-T%H:%M:%S%z')] Check graphs: python3 $postprocessdir/generateGraphs.py $checkArgs"
@@ -92,11 +93,11 @@ if [ -d graphs ]; then
     if [[ -z $check_to ]]; then
         echo "No check-graph recipients (set RICHAMP_CHECK_MAIL_TO or fill $postprocessdir/check_recipients.txt); no email sent"
     else
-        # attachments (one path per line): the water and surge graphs, the inundation map, and the
-        # rest zipped as wind_graphs.zip; see tools/unity/check_attachments.py
+        # attachments (one path per line): the water and surge graphs, the wind figures, the maps and
+        # the tables; see tools/unity/check_attachments.py
         check_attach=()
         while IFS= read -r f; do check_attach+=(-a "$f"); done \
-            < <(python3 $postprocessdir/tools/unity/check_attachments.py $run_dir/check_graphs $POST_TEMP_DIR/check)
+            < <(python3 $postprocessdir/tools/unity/check_attachments.py $run_dir/check_graphs)
         check_text=$(cd $postprocessdir/tools/unity && python3 check_email.py "$run_name" "$run_dir")
         python3 $postprocessdir/tools/unity/send_mail.py -s "${check_text%%$'\n'*}" -m "${check_text#*$'\n'}" -t "$check_to" "${check_attach[@]}" \
             || echo "Check-graph email failed; the graphs are still in $run_dir/check_graphs"

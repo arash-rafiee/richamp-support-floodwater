@@ -300,7 +300,7 @@
     },
     "103": {
      "id": "8461490",
-      "source": "NOS",
+      "source": "CO-OPS_8461490_met.csv",
       "name": "New London, CT",
       "latitude": "41.371667",
       "longitude": "-72.095000",
