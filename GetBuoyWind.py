@@ -103,9 +103,12 @@ class GetBuoyWind:
                         heightIndex += 1
                     heightValues.append(csvHeightValues[heightIndex])
                 windDict[key]["heights"] = heightValues
-            except (HTTPError, FileNotFoundError):
-        #         print("oops bad url")
-                badStations.append(badStations.append(stationDict))
+            except Exception as error:
+                # a failed download, or NOAA sent back an error page instead of the data table:
+                # skip this station rather than stop all the graphs
+                print("No observed wind for station " + str(stationId) + " " + stationName + ": " + repr(error), flush=True)
+                windDict.pop(key, None)
+                badStations.append(stationDict)
         
         # print(windDict)
         with open(OBS_WIND_DATA_FILE, "w") as outfile:

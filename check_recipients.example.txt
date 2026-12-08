@@ -1,0 +1,12 @@
+# Who gets the "RICHAMP Check Graphs" email: the water-level, surge and wind graphs made
+# from the model output alone, sent a few minutes after the model ends, while the dashboard
+# files are still being made (the modeling team, to check the run before it is published).
+#
+# Copy this file to check_recipients.txt (same folder) and put the real addresses there.
+# check_recipients.txt is not tracked by git, because this repository is public.
+# RICHAMP_CHECK_MAIL_TO (comma-separated) overrides the file.
+#
+# One address per line. Anything after # is a comment. Keep the list short.
+
+first.person@uri.edu
+# second.person@uri.edu    (paused)

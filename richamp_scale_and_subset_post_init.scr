@@ -54,7 +54,55 @@ fi
 #Manually define start and end date for scenario wind
 #start="2012-10-27 00:00"
 #end="2012-11-01 00:00"
-# 
+#
+
+# The run's own subfolder of $RICHAMP_OUTDIR, named now because the check graphs below go into it,
+# e.g. GFS_20261125_06Z or NHC_20260725_Advisory03; a rerun of the same cycle gets _V02, _V03, ...
+output_dir=$RICHAMP_OUTDIR
+run_name=$(python3 $postprocessdir/runFolderName.py properties/run.properties $output_dir)
+if [[ -z $run_name ]]; then
+    # no usable run.properties: still keep the files, under the time the job ran
+    run_name=RUN_$(date -u +%Y%m%d_%H%M)Z
+    echo "Run folder name could not be made from properties/run.properties; using $run_name"
+fi
+run_dir=$output_dir/$run_name
+mkdir -p $run_dir
+
+# ---- Check graphs: made first, from the model output alone (a few minutes) ----
+# Water level and surge at the NOAA stations (with NOAA observations, predicted tide and STOFS),
+# the max inundation map, and the ADCIRC wind when the run wrote fort.74.nc. They are not dashboard
+# files: they go to $run_dir/check_graphs and are emailed to the modeling team
+# (check_recipients.txt) so the run can be checked while the dashboard files below are made.
+# The Gmail relay (tools/unity/gmail_slurm_relay.gs) saves the attachments to Google Drive.
+# Nothing here can stop the pipeline; a failure only prints a message.
+# (generateGraphs.py reads its map images from $POSTHOME and writes graphs/ there, so it runs here;
+#  graphs/ is cleared afterwards for the dashboard graphs.)
+rm -rf graphs
+checkWind=""
+if [ -f $RICHAMP_INDIR/fort.74.nc ]; then
+    checkWind="--fort74Exists true --wind $RICHAMP_INDIR/fort.74.nc"
+fi
+checkArgs="--tempDir $POST_TEMP_DIR/check/ --backgroundChoice $BACKGROUND_CHOICE --stations $WIND_STATIONS --waterExists true --water $RICHAMP_INDIR/fort.63.nc --surgeExists true --stofs auto $checkWind"
+echo "[$(date +'%Y-%h-%d-T%H:%M:%S%z')] Check graphs: python3 $postprocessdir/generateGraphs.py $checkArgs"
+python3 $postprocessdir/generateGraphs.py $checkArgs || echo "Check graphs: generateGraphs.py failed"
+if [ -d graphs ]; then
+    rm -rf $run_dir/check_graphs
+    mv graphs $run_dir/check_graphs
+    check_to=${RICHAMP_CHECK_MAIL_TO:-$(sed 's/#.*//' $postprocessdir/check_recipients.txt 2>/dev/null | tr -s ' \t\r' '\n' | grep '@' | paste -sd, -)}
+    if [[ -z $check_to ]]; then
+        echo "No check-graph recipients (set RICHAMP_CHECK_MAIL_TO or fill $postprocessdir/check_recipients.txt); no email sent"
+    else
+        # attachments (one path per line): the water and surge graphs, the inundation map, and the
+        # rest zipped as wind_graphs.zip; see tools/unity/check_attachments.py
+        check_attach=()
+        while IFS= read -r f; do check_attach+=(-a "$f"); done \
+            < <(python3 $postprocessdir/tools/unity/check_attachments.py $run_dir/check_graphs $POST_TEMP_DIR/check)
+        check_text=$(cd $postprocessdir/tools/unity && python3 check_email.py "$run_name" "$run_dir")
+        python3 $postprocessdir/tools/unity/send_mail.py -s "${check_text%%$'\n'*}" -m "${check_text#*$'\n'}" -t "$check_to" "${check_attach[@]}" \
+            || echo "Check-graph email failed; the graphs are still in $run_dir/check_graphs"
+    fi
+fi
+echo "[$(date +'%Y-%h-%d-T%H:%M:%S%z')] Check graphs done; making the dashboard files"
 
 wind_filename=$SCENARIO_WIND
 wind_format="owi-ascii"
@@ -198,20 +246,12 @@ else
     module purge
 fi
 
-# copy the run's files into its own subfolder of $RICHAMP_OUTDIR (nothing is written to the top level),
-# e.g. GFS_20261125_06Z or NHC_20260725_Advisory03; a rerun of the same cycle gets _V02, _V03, ...
+# copy the run's files into its own subfolder of $RICHAMP_OUTDIR, $run_dir (named above, before the
+# check graphs); nothing is written to the top level
 water_output=RICHAMP_fort63.nc
 max_inund_plot=RICHAMP_max_inundation.png
 wind_output=$output.nc
 rain_output=$rain_filename.nc
-output_dir=$RICHAMP_OUTDIR
-run_name=$(python3 $postprocessdir/runFolderName.py properties/run.properties $output_dir)
-if [[ -z $run_name ]]; then
-    # no usable run.properties: still keep the files, under the time the job ran
-    run_name=RUN_$(date -u +%Y%m%d_%H%M)Z
-    echo "Run folder name could not be made from properties/run.properties; using $run_name"
-fi
-run_dir=$output_dir/$run_name
 mkdir -p $run_dir
 cp $wind_output $rain_output $water_output $max_inund_plot $run_dir
 #copy wave output

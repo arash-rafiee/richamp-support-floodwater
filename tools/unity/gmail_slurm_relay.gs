@@ -13,8 +13,10 @@
  *   2. Edit CONFIG below (recipients, which states to relay).
  *   3. Choose function "testWithLatest" -> Run. Approve the Gmail permissions.
  *      It sends the latest Slurm email's summary to YOU only, as a check.
- *   4. Choose function "install" -> Run. From then on it checks every 5 minutes.
+ *   4. Choose function "install" -> Run. From then on it checks every minute (CONFIG.minutes).
  *   To stop: run "uninstall".
+ *   After adding saveCheckGraphs (Google Drive): choose "saveCheckGraphs" -> Run once and approve
+ *   the new Drive permission; then run "install" again (it remakes the trigger at CONFIG.minutes); the trigger then saves check graphs on its own.
  *
  * Jobs must have Slurm mail turned on, e.g. in the run script:
  *   #SBATCH --mail-type=END,FAIL
@@ -33,7 +35,12 @@ const CONFIG = {
   // 'pst_init' = the pipeline's post-processing job (richamp_scale_and_subset_post_init.scr).
   nameContains: ['pst_init'],
   searchQuery: 'from:jobs@unity.rc.umass.edu newer_than:2d',
-  minutes: 5,
+  minutes: 1,   // how often the trigger runs; Apps Script allows 1, 5, 10, 15 or 30 (rerun install after a change)
+  // "RICHAMP Check Graphs" emails from Unity: their attachments are saved to Google Drive in
+  // <checkFolder>/<run folder name>/ (zip attachments are unpacked into a subfolder of the same name).
+  checkQuery: 'from:arash_rafiee_uri_edu@unity.rc.umass.edu subject:"RICHAMP Check Graphs" ' +
+              'has:attachment newer_than:2d in:anywhere',
+  checkFolder: 'RICHAMP Check Graphs',
 };
 
 const FIELDS = ['ID', 'Name', 'Partition', 'Nodes', 'Start', 'End', 'Elapsed',
@@ -56,7 +63,53 @@ function relaySlurmEmails() {
       GmailApp.sendEmail(to.join(','), mail.subject, mail.body, {name: CONFIG.senderName});
     });
   });
+  try {
+    saveCheckGraphs(props);
+  } catch (e) {
+    console.error('saveCheckGraphs: ' + e);   // never stops the relay above
+  }
   cleanup(props);
+}
+
+/**
+ * Save the attachments of new "RICHAMP Check Graphs" emails to Google Drive:
+ * <CONFIG.checkFolder>/<run folder name>/, e.g. RICHAMP Check Graphs/GFS_20261123_18Z/.
+ * The run folder name comes from the "Run folder: <path>" line of the email (tools/unity/check_email.py).
+ * A .zip attachment (e.g. wind_graphs.zip) is unpacked into a subfolder named after it (wind_graphs/).
+ * With Google Drive for desktop the folder also appears on your computer.
+ */
+function saveCheckGraphs(props) {
+  props = props || PropertiesService.getScriptProperties();
+  GmailApp.search(CONFIG.checkQuery, 0, 20).forEach(thread => {
+    thread.getMessages().forEach(msg => {
+      const key = 'check_' + msg.getId();
+      if (props.getProperty(key)) return;
+      if (!/RICHAMP Check Graphs/.test(msg.getSubject()) ||
+          !/unity\.rc\.umass\.edu/.test(msg.getFrom())) return;
+      const runDir = (msg.getPlainBody().match(/^Run folder:\s*(\S+)/m) || [])[1] || '';
+      const runName = (runDir.replace(/\/+$/, '').split('/').pop() || 'unknown_run')
+                        .replace(/[^\w.-]/g, '_');
+      const folder = subfolder(subfolder(DriveApp.getRootFolder(), CONFIG.checkFolder), runName);
+      msg.getAttachments().forEach(att => {
+        const name = att.getName();
+        if (/\.zip$/i.test(name)) {
+          const into = subfolder(folder, name.replace(/\.zip$/i, ''));
+          Utilities.unzip(att.copyBlob().setContentType('application/zip'))
+            .forEach(b => into.createFile(b.setName(b.getName().split('/').pop())));
+        } else {
+          folder.createFile(att.copyBlob().setName(name));
+        }
+      });
+      props.setProperty(key, String(Date.now()));   // mark after saving: a failed save is retried
+      console.log('Saved check graphs to Drive: ' + CONFIG.checkFolder + '/' + runName);
+    });
+  });
+}
+
+/** The child folder of parent with this name, made if it does not exist. */
+function subfolder(parent, name) {
+  const it = parent.getFoldersByName(name);
+  return it.hasNext() ? it.next() : parent.createFolder(name);
 }
 
 /** Pull "Field:  value" rows out of the Slurm email body. */
@@ -190,6 +243,6 @@ function cleanup(props) {
   const cutoff = Date.now() - 7 * 24 * 3600 * 1000;
   const all = props.getProperties();
   Object.keys(all).forEach(k => {
-    if (k.startsWith('done_') && Number(all[k]) < cutoff) props.deleteProperty(k);
+    if ((k.startsWith('done_') || k.startsWith('check_')) && Number(all[k]) < cutoff) props.deleteProperty(k);
   });
 }
