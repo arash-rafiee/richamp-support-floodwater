@@ -74,7 +74,16 @@ def main():
             else:
                 f.write("track : CENTER\n")      
         else:
+            # same keys and order as an NHC run, so the dashboard team always gets one layout;
+            # the hurricane-only fields stay empty. The storm name, if any, comes from
+            # RICHAMP_STORM_NAME (e.g. Noreaster); the year is the GFS cycle's year.
+            f.write("stormname : " + os.environ.get("RICHAMP_STORM_NAME", "").strip() + "\n")
+            f.write("stormclass : \n")
             f.write("stormtype : gfs\n")
+            f.write("stormnumber : \n")
+            f.write("advisory : \n")
+            f.write("year : " + start[:4] + "\n")
+            f.write("track : \n")
         f.close()
     if(tcFound):
         if(len(storm) == 1):
