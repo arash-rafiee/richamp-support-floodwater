@@ -231,20 +231,22 @@ if [[ $TC_FORCING == "True" ]]; then
    forcing=NHC
 fi
 
-# call Matlab script to trim depth data to RICHAMP region of interest
+# trim the water level (fort.63.nc) to the RICHAMP region -> RICHAMP_fort63.nc
+# tools/subset_fort63_richamp.py is the Python port of subset_fort63_richamp.m (no MATLAB needed): the same
+# box, nodes, elements and values, in the same NETCDF4_CLASSIC layout; about 1 min instead of 3.
+# The old file is removed first, so a failed subset can never ship the previous cycle's water levels.
 # (the max inundation plot, RICHAMP_max_inundation.png, is drawn by generateGraphs.py above
 #  whenever GRAPH_WATER is True; Plot_Eonly_asgs.m's TS1.png and subsetmaxE.png are no longer made)
-indir=$RICHAMP_INDIR/
-#indir=/project/pi_iginis_uri_edu/pranav_sai_uri_edu/ecflow_output/ricv1/forecast_ensemble/forecast_base/ADCIRC/simulation/  # Matlab script expects trailing slashes
-outdir=./
 postprocessdir=$POSTHOME
+rm -f $POSTHOME/RICHAMP_fort63.nc
 if [[ "$SCENARIO_WIND" != "" ]]; then
     cp $RICHAMP_INDIR/fort.63.nc $POSTHOME/RICHAMP_fort63.nc
 else
-    module load matlab/r2021b
-    echo matlab -nodesktop -nodisplay -nosplash -r "addpath $postprocessdir, try, subset_fort63_richamp $indir $outdir, catch me, fprintf('%s / %s\n',me.identifier,me.message), end, exit"
-    matlab -nodesktop -nodisplay -nosplash -r "addpath $postprocessdir, try, subset_fort63_richamp $indir $outdir, catch me, fprintf('%s / %s\n',me.identifier,me.message), end, exit"
-    module purge
+    echo "[$(date +'%Y-%h-%d-T%H:%M:%S%z')] python3 $postprocessdir/tools/subset_fort63_richamp.py $RICHAMP_INDIR/fort.63.nc -o $POSTHOME/RICHAMP_fort63.nc"
+    if ! python3 $postprocessdir/tools/subset_fort63_richamp.py $RICHAMP_INDIR/fort.63.nc -o $POSTHOME/RICHAMP_fort63.nc --block 60; then
+        rm -f $POSTHOME/RICHAMP_fort63.nc    # never ship a half-written file
+        echo "RICHAMP_fort63.nc could not be made (tools/subset_fort63_richamp.py failed)"
+    fi
 fi
 
 # copy the run's files into its own subfolder of $RICHAMP_OUTDIR, $run_dir (named above, before the
@@ -254,6 +256,7 @@ max_inund_plot=RICHAMP_max_inundation.png
 wind_output=$output.nc
 rain_output=$rain_filename.nc
 mkdir -p $run_dir
+rm -f "$run_dir/$water_output"  # a failed rerun must not retain old water levels
 cp $wind_output $rain_output $water_output $max_inund_plot $run_dir
 #copy wave output
 if [[ $GRAPH_WAVES == "True" ]]; then
