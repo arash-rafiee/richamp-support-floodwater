@@ -1,0 +1,29 @@
+{
+  "source": "USGS The National Map, USGSTopo (public domain), https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer",
+  "credit": "Basemap: USGS The National Map",
+  "west": -72.32,
+  "east": -70.99,
+  "south": 40.99,
+  "north": 42.05,
+  "grid": "plain lon/lat (EPSG:4326): rows at even steps of latitude, row 0 at the north edge",
+  "levels": [
+    {
+      "zoom": 11,
+      "file": "RhodeIslandBasemap_z11.png",
+      "width": 1937,
+      "height": 2062
+    },
+    {
+      "zoom": 12,
+      "file": "RhodeIslandBasemap_z12.png",
+      "width": 3874,
+      "height": 4124
+    },
+    {
+      "zoom": 13,
+      "file": "RhodeIslandBasemap_z13.png",
+      "width": 7748,
+      "height": 8248
+    }
+  ]
+}

@@ -17,6 +17,7 @@ import imageio
 import re
 import gc
 from geographiclib.geodesic import Geodesic
+import basemap
 
 
 SMALL_SIZE = 14
@@ -268,12 +269,11 @@ WATER_VIDEO_FIELD_ALPHA = 0.95       # opacity of the ADCIRC field
 WATER_VIDEO_LAND_COLOR = "#c4c4c4"   # dry land / outside the mesh; mid gray stays gray if a player brightens video
 WATER_VIDEO_COASTLINE = True         # thin line around the always-wet area
 WATER_VIDEO_COASTLINE_COLOR = "#555555"
-# Grayscale street basemap (state lines, roads, gray land) from
-# tools/fetch_street_basemap.py, used when <background>StreetGray.png exists
+# Gray street map (roads, names, state lines) cut from the master basemap, maps/ from
+# tools/fetch_street_basemap.py (USGS The National Map), when it covers the region
 WATER_VIDEO_STREET_BASEMAP = True
 WATER_VIDEO_STREET_SHADE = 0.8       # multiplies the basemap brightness; lower is darker gray land
-WATER_VIDEO_STREET_CREDIT = ("Basemap: Esri World Street Map, grayscale "
-                             "(Esri, HERE, Garmin, OpenStreetMap contributors, GIS user community)")
+WATER_VIDEO_STREET_CREDIT = True     # credit line from maps/basemap.json in the corner
 WATER_VIDEO_STATE_BORDERS = "StateBorders.json"   # from tools/fetch_street_basemap.py --borders; "" hides them
 WATER_VIDEO_BASEMAP = False          # True draws the --backgroundChoice photo under the field
 WATER_VIDEO_BASEMAP_ALPHA = 0.35     # how strongly the faded photo shows
@@ -964,11 +964,20 @@ class Grapher:
         delta = datetime.fromtimestamp(timestamp, timezone.utc) - startDate
         return delta.total_seconds()/3600
     
+    def backgroundImage(self, height=1400):
+        """The --backgroundChoice background for the map graphs, stored south-up (row 0 at the
+        south edge) as they draw it with extent=self.backgroundAxis: the gray street map cut from
+        the master basemap (basemap.py) when it covers the region, else the region's own picture."""
+        gray = basemap.crop(self.backgroundAxis, height)
+        if gray is None:
+            return mpimg.imread(self.backgroundMap)
+        return np.repeat(gray[::-1, :, None], 3, axis=2)
+
     def drawStationMap(self, graph_directory):
         """closest_points.png: every station of the run drawn on the --backgroundChoice map,
         numbered, with the numbered list of names beside the map; the point the model is read
         at for each station (mesh node, STOFS point) is a small cross joined to the station."""
-        img = mpimg.imread(self.backgroundMap)
+        img = self.backgroundImage()
         west, east, north, south = self.backgroundAxis
         mapAspect = groundAspect(south, north)
         aspectRatio = (east - west) / ((north - south) * mapAspect)   # map width / height on the ground
@@ -1318,20 +1327,15 @@ class Grapher:
             ax.set_facecolor(WATER_VIDEO_LAND_COLOR)
 
             streetMap = None
-            if WATER_VIDEO_STREET_BASEMAP and self.backgroundMap:
-                streetFile = os.path.splitext(self.backgroundMap)[0] + "StreetGray.png"
-                if os.path.exists(streetFile):
-                    streetMap = mpimg.imread(streetFile)
-                    if streetMap.ndim == 3:
-                        streetMap = streetMap[..., :3].mean(axis=2)
-                    if streetMap.max() > 1.0:
-                        streetMap = streetMap / 255.0
-                    # Row 0 is the north edge; the file covers the --backgroundChoice axis exactly
+            if WATER_VIDEO_STREET_BASEMAP:
+                # Gray street map cut from the master basemap (basemap.py); row 0 is the north edge
+                streetMap = basemap.crop(self.backgroundAxis, height=int(round(mapH * dpi)))
+                if streetMap is not None:
                     bgWest, bgEast, bgNorth, bgSouth = self.backgroundAxis
                     ax.imshow(streetMap * WATER_VIDEO_STREET_SHADE, extent=(bgWest, bgEast, bgSouth, bgNorth),
                               origin="upper", cmap="gray", vmin=0, vmax=1, interpolation="antialiased", zorder=0)
                 else:
-                    print("No " + streetFile + "; run tools/fetch_street_basemap.py for a street basemap", flush=True)
+                    print("The master basemap (maps/basemap.json) does not cover this region; no street map", flush=True)
             if streetMap is None and WATER_VIDEO_BASEMAP and img is not None:
                 # Desaturated and lightened toward white so it gives context without competing
                 photo = np.asarray(img, dtype=np.float32)[..., :3]
@@ -1435,9 +1439,9 @@ class Grapher:
                     ax.text(lon, lat, name, ha=align, va="center", fontsize=fontSizes["region"], color="#666666",
                             path_effects=halo, zorder=5, clip_on=True)
 
-            if streetMap is not None and WATER_VIDEO_STREET_CREDIT:
-                # Required attribution, small in the lower-right corner of the map
-                ax.annotate(WATER_VIDEO_STREET_CREDIT, (1, 0), xycoords="axes fraction", xytext=(-4, 3),
+            if streetMap is not None and WATER_VIDEO_STREET_CREDIT and basemap.credit():
+                # Source credit, small in the lower-right corner of the map
+                ax.annotate(basemap.credit(), (1, 0), xycoords="axes fraction", xytext=(-4, 3),
                             textcoords="offset points", ha="right", va="bottom", fontsize=6, color="#333333",
                             path_effects=halo, zorder=6)
 
@@ -2698,7 +2702,7 @@ class Grapher:
         print("maxWind", self.maxWind, "maxRain", self.maxRain, "maxWave", self.maxSWH, "maxWater", self.maxWater, "maxEta", self.maxEta, "maxElevation", self.maxElevation, "maxRunup", self.maxRunup, "maxVelocity", self.maxVelocity, flush=True)
         self.drawStationMap(graph_directory)
         
-        img = mpimg.imread(self.backgroundMap)
+        img = self.backgroundImage()
         plotAxis = [self.backgroundAxis[0], self.backgroundAxis[1], self.backgroundAxis[3], self.backgroundAxis[2]]
         # True ground scale for every map: a degree of longitude is cos(latitude) of a degree of latitude
         aspectRatio = groundAspect(self.backgroundAxis[3], self.backgroundAxis[2])
