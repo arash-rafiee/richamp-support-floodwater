@@ -13,6 +13,7 @@ import datetime
 import argparse
 import json
 import os
+import re
 
 NO_STOFS_NOTE = "No STOFS for this period at this time"
 NARRAGANSETT_MOUTH_MAP = "NarragansettMouth.png"
@@ -205,8 +206,9 @@ def formatForecastTime(rawTime, packedTime):
 def buildStormBanner(properties, dataWindow=None, windProduct=None):
     """Build the two line storm banner drawn at the top of every graph.
 
-    Line one identifies the storm, line two gives the forecast window. Missing
-    or empty properties are dropped, so a gfs run just shows the window.
+    Line one identifies the forcing: "NHC: HENRI - 2021, storm: 8, adv: 023,
+    Track: CENTER" for an advisory, "GFS: cycle 2025-10-09 12Z" for a model
+    cycle. Line two gives the forecast window. Missing properties are dropped.
     A dataWindow (start, end) pair, read from the netcdf times, replaces the
     run.properties forecast window. A windProduct (e.g. "GDAS") replaces the
     run.properties stormtype, which names the wind forcing ("gfs").
@@ -216,19 +218,30 @@ def buildStormBanner(properties, dataWindow=None, windProduct=None):
         properties["stormtype"] = windProduct
     if not properties and not dataWindow:
         return ""
-    if properties.get("stormtype"):
-        properties["stormtype"] = properties["stormtype"].upper()
-    stormFields = []
-    stormName = properties.get("stormname", "")
-    stormClass = properties.get("stormclass", "")
-    if stormName and stormClass:
-        stormFields.append(stormName + " (" + stormClass + ")")
-    elif stormName:
-        stormFields.append(stormName)
-    for label, key in (("", "stormtype"), ("storm ", "stormnumber"), ("adv ", "advisory"), ("", "year"), ("track ", "track")):
-        value = properties.get(key, "")
-        if value:
-            stormFields.append(label + value)
+    forcing = properties.get("stormtype", "").strip().upper()
+    stormLine = ""
+    if properties.get("advisory"):
+        # NHC: HENRI - 2021, storm: 8, adv: 023, Track: CENTER
+        stormName = properties.get("stormname", "").strip()
+        stormClass = properties.get("stormclass", "").strip()
+        head = stormName + (" (" + stormClass + ")" if stormName and stormClass else "")
+        if properties.get("year"):
+            head = (head + " - " if head else "") + properties["year"]
+        fields = [head] if head else []
+        for label, key in (("storm: ", "stormnumber"), ("adv: ", "advisory"), ("Track: ", "track")):
+            value = properties.get(key, "").strip()
+            if value:
+                fields.append(label + value)
+        stormLine = (forcing or "NHC") + ": " + ", ".join(fields)
+    elif windProduct:
+        stormLine = forcing  # the product name already carries the cycle (e.g. GFS-22112026-06Z)
+    elif forcing:
+        # GFS: cycle 2025-10-09 12Z
+        cycle = formatForecastTime(properties.get("rawstart", ""), properties.get("forecastValidStart", ""))
+        if re.match(r"\d{4}-\d{2}-\d{2} \d{2}", cycle):
+            stormLine = forcing + ": cycle " + cycle[:10] + " " + cycle[11:13] + "Z"
+        else:
+            stormLine = forcing + (": " + properties["year"] if properties.get("year") else "")
     if dataWindow:
         start, end = dataWindow
     else:
@@ -238,8 +251,8 @@ def buildStormBanner(properties, dataWindow=None, windProduct=None):
         # the product name already carries the cycle (e.g. GFS-22112026-06Z); dates only, no hours
         start, end = start[:10], end[:10]
     bannerLines = []
-    if stormFields:
-        bannerLines.append(" · ".join(stormFields))
+    if stormLine:
+        bannerLines.append(stormLine)
     if start and end:
         bannerLines.append(start + " – " + end + " UTC")
     return "\n".join(bannerLines)
