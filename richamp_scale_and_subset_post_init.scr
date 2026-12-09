@@ -99,8 +99,13 @@ if [ -d graphs ]; then
         while IFS= read -r f; do check_attach+=(-a "$f"); done \
             < <(python3 $postprocessdir/tools/unity/check_attachments.py $run_dir/check_graphs)
         check_text=$(cd $postprocessdir/tools/unity && python3 check_email.py "$run_name" "$run_dir")
-        python3 $postprocessdir/tools/unity/send_mail.py -s "${check_text%%$'\n'*}" -m "${check_text#*$'\n'}" -t "$check_to" "${check_attach[@]}" \
-            || echo "Check-graph email failed; the graphs are still in $run_dir/check_graphs"
+        if ! python3 $postprocessdir/tools/unity/send_mail.py -s "${check_text%%$'\n'*}" -m "${check_text#*$'\n'}" -t "$check_to" "${check_attach[@]}"; then
+            # usually the attachments were too slow to upload from the compute node; send the text alone
+            echo "Check-graph email with attachments failed; sending it without attachments"
+            python3 $postprocessdir/tools/unity/send_mail.py -s "${check_text%%$'\n'*} (no attachments)" \
+                -m "The graphs could not be attached; they are in $run_dir/check_graphs"$'\n\n'"${check_text#*$'\n'}" -t "$check_to" \
+                || echo "Check-graph email failed; the graphs are still in $run_dir/check_graphs"
+        fi
     fi
 fi
 echo "[$(date +'%Y-%h-%d-T%H:%M:%S%z')] Check graphs done; making the dashboard files"
