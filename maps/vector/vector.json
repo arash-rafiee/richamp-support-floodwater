@@ -1,0 +1,12 @@
+{
+ "box": [
+  -73.75,
+  40.5,
+  -69.85,
+  42.15
+ ],
+ "credit": "Map data: USGS NHD and GNIS, US Census",
+ "pond_km2": 0.1,
+ "detail_deg": 8e-05,
+ "made": "2026-12-09"
+}

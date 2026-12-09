@@ -269,12 +269,12 @@ WATER_VIDEO_FIELD_ALPHA = 0.95       # opacity of the ADCIRC field
 WATER_VIDEO_LAND_COLOR = "#c4c4c4"   # dry land / outside the mesh; mid gray stays gray if a player brightens video
 WATER_VIDEO_COASTLINE = True         # thin line around the always-wet area
 WATER_VIDEO_COASTLINE_COLOR = "#555555"
-# Gray street map (roads, names, state lines) cut from the master basemap, maps/ from
-# tools/fetch_street_basemap.py (USGS The National Map), when it covers the region
+# Gray land / white water map (coastline, ponds, county lines) drawn from the vector basemap,
+# maps/vector/ from tools/fetch_vector_basemap.py (USGS NHD, US Census), when it covers the region
 WATER_VIDEO_STREET_BASEMAP = True
 WATER_VIDEO_STREET_SHADE = 0.8       # multiplies the basemap brightness; lower is darker gray land
-WATER_VIDEO_STREET_CREDIT = True     # credit line from maps/basemap.json in the corner
-WATER_VIDEO_STATE_BORDERS = "StateBorders.json"   # from tools/fetch_street_basemap.py --borders; "" hides them
+WATER_VIDEO_STREET_CREDIT = True     # credit line from maps/vector/vector.json in the corner
+WATER_VIDEO_STATE_BORDERS = "StateBorders.json"   # from tools/fetch_vector_basemap.py --borders; "" hides them
 WATER_VIDEO_BASEMAP = False          # True draws the --backgroundChoice photo under the field
 WATER_VIDEO_BASEMAP_ALPHA = 0.35     # how strongly the faded photo shows
 WATER_VIDEO_FONT = "DejaVu Sans"
@@ -1051,6 +1051,8 @@ class Grapher:
             for row, (label, color, bold) in enumerate(lines[column * perColumn:(column + 1) * perColumn]):
                 listAx.text(0.02 + column * 0.5, 0.98 - row * lineHeight, label, transform=listAx.transAxes, ha="left", va="top",
                             fontsize=fontSize, color=color, fontweight="bold" if bold else "normal", family="monospace" if not bold else None)
+        # Most important town names (vector basemap only), kept clear of the station numbers
+        basemap.label(ax, self.backgroundAxis, fontsize=9, zorder=7)
         # The map keeps its true ground scale, so it can be shorter than the slot the layout gives it;
         # shrink the figure height to the map so there is no empty band above and below it.
         fitFigureToMap(fig, ax)
@@ -1206,6 +1208,7 @@ class Grapher:
         mapWidthOverHeight = (east - west) / ((north - south) * aspectRatio)
         fig, ax = plt.subplots(figsize=(9 * mapWidthOverHeight + 1.6, 9), dpi=MAP_DPI)
         plt.imshow(img, alpha=0.5, extent=self.backgroundAxis, aspect=aspectRatio, zorder=2)
+        basemap.label(plt.gca(), self.backgroundAxis)   # most important town names (vector basemap only)
         # A node that never got wet keeps the -99999 fill in the max, so it stays blank
         swathImage = rasterizer.imshow(ax, swathWaters, cmap=swathCmap, vmin=vminSwath, vmax=vmax, aspect=aspectRatio, zorder=1)
         ax.scatter(self.waterLongitudes, self.waterLatitudes, label="Datapoints", color=datapointColor, edgecolors="white", linewidths=0.5, s=30, zorder=3)
@@ -1328,14 +1331,14 @@ class Grapher:
 
             streetMap = None
             if WATER_VIDEO_STREET_BASEMAP:
-                # Gray street map cut from the master basemap (basemap.py); row 0 is the north edge
+                # Gray land / white water map drawn from the vector basemap (basemap.py); row 0 is the north edge
                 streetMap = basemap.crop(self.backgroundAxis, height=int(round(mapH * dpi)))
                 if streetMap is not None:
                     bgWest, bgEast, bgNorth, bgSouth = self.backgroundAxis
                     ax.imshow(streetMap * WATER_VIDEO_STREET_SHADE, extent=(bgWest, bgEast, bgSouth, bgNorth),
                               origin="upper", cmap="gray", vmin=0, vmax=1, interpolation="antialiased", zorder=0)
                 else:
-                    print("The master basemap (maps/basemap.json) does not cover this region; no street map", flush=True)
+                    print("The vector basemap (maps/vector/) does not cover this region; no gray map", flush=True)
             if streetMap is None and WATER_VIDEO_BASEMAP and img is not None:
                 # Desaturated and lightened toward white so it gives context without competing
                 photo = np.asarray(img, dtype=np.float32)[..., :3]
@@ -1420,8 +1423,13 @@ class Grapher:
             # White halo keeps labels readable over both land and the colored field
             halo = [patheffects.withStroke(linewidth=3, foreground="white")]
 
-            # Reference places, drawn once
-            places = WATER_VIDEO_PLACES if east - west <= WATER_VIDEO_PLACES_MAX_DEGREES else []
+            # Reference places, drawn once: inside the vector basemap the most important town names
+            # (basemap.label, by population); elsewhere the hand-made list below
+            if basemap.covers(self.backgroundAxis):
+                basemap.label(ax, self.backgroundAxis, fontsize=fontSizes["city"], zorder=5)
+                places = []
+            else:
+                places = WATER_VIDEO_PLACES if east - west <= WATER_VIDEO_PLACES_MAX_DEGREES else []
             for name, lon, lat, kind, align in places:
                 if not (west <= lon <= east and south <= lat <= north):
                     continue
@@ -2729,6 +2737,7 @@ class Grapher:
     #             print(self.endWindPointsLatitudes)
     #             print(self.endSpeeds)
                 plt.imshow(img, alpha=0.5, extent=self.backgroundAxis, aspect=aspectRatio, zorder=2)
+                basemap.label(plt.gca(), self.backgroundAxis)   # most important town names (vector basemap only)
 #                 plt.imshow(img, alpha=0.5, extent=[-76.59179620444773, -63.41595750651321, 46.70943547053439, 36.92061410517965], zorder=2)
                 if(self.windType == "FORT"):
 #                     plt.scatter(self.mapWindPointsLongitudes, self.mapWindPointsLatitudes, c=self.mapSpeeds[index], alpha=0.5, label="Forecast", marker=".")
@@ -2767,6 +2776,7 @@ class Grapher:
             swathWind = np.max(mapSpeedsNoNan, axis=0)
             fig, ax = plt.subplots(figsize=mapFigureSize)
             plt.imshow(img, alpha=0.5, extent=self.backgroundAxis, aspect=aspectRatio, zorder=2)
+            basemap.label(plt.gca(), self.backgroundAxis)   # most important town names (vector basemap only)
             if(self.windType == "FORT"):
                 contourset = windRasterizer.imshow(ax, swathWind, cmap="jet", vmin=vmin, vmax=vmax, aspect=aspectRatio, zorder=1)
             else:
@@ -2802,6 +2812,7 @@ class Grapher:
     #             print(self.endWavePointsLatitudes)
     #             print(self.endSWH)
                 plt.imshow(img, extent=self.backgroundAxis, alpha=0.6, aspect=aspectRatio, zorder=2)
+                basemap.label(plt.gca(), self.backgroundAxis)   # most important town names (vector basemap only)
 #                 contourset = ax.tricontourf(self.mapRainPointsLongitudes, self.mapRainPointsLatitudes, self.mapRains[index], levelBoundaries, alpha=0.5, vmin=vmin, vmax=vmax)
                 contourset = ax.pcolormesh(self.mapRainPointsLongitudes, self.mapRainPointsLatitudes, self.mapRains[index], shading='gouraud', cmap="jet", vmin=vmin, vmax=vmax, zorder=1)
                 plt.axis(plotAxis)
@@ -2824,6 +2835,7 @@ class Grapher:
             accumulatedRain = np.sum(mapRainsNoNan, axis=0)
             fig, ax = plt.subplots(figsize=mapFigureSize)
             plt.imshow(img, alpha=0.5, extent=self.backgroundAxis, aspect=aspectRatio, zorder=2)
+            basemap.label(plt.gca(), self.backgroundAxis)   # most important town names (vector basemap only)
             contourset = ax.pcolormesh(self.mapRainPointsLongitudes, self.mapRainPointsLatitudes, accumulatedRain, shading='gouraud', cmap="jet", vmin=vmin, vmax=vmaxAccumulation, zorder=1)
             plt.axis(plotAxis)
             self.styleMapAxes(plt.gca(), "Rain Accumulation")
@@ -2852,6 +2864,7 @@ class Grapher:
             elevationTriangulation = Triangulation(self.mapElevationPointsLongitudes, self.mapElevationPointsLatitudes, triangles=self.mapElevationTriangles, mask=self.mapElevationMaskedTriangles)
             fig, ax = plt.subplots(figsize=(9,9))
             plt.imshow(img, alpha=0.5, extent=self.backgroundAxis, aspect=aspectRatio, zorder=2)
+            basemap.label(plt.gca(), self.backgroundAxis)   # most important town names (vector basemap only)
             contourset = ax.tripcolor(elevationTriangulation, self.mapElevation, shading='gouraud', cmap="jet", vmin=vmin, vmax=vmax, zorder=1)
 #             ax.scatter(self.mapElevationPointsLongitudes, self.mapElevationPointsLatitudes, label="Nodes", alpha=0.1, marker=".", s=1, zorder=4, color="purple")
 #             if(self.assetExists):
@@ -2893,6 +2906,7 @@ class Grapher:
     #             print(self.endWavePointsLatitudes)
     #             print(self.endSWH)
                 plt.imshow(img, extent=self.backgroundAxis, alpha=0.6, aspect=aspectRatio, zorder=2)
+                basemap.label(plt.gca(), self.backgroundAxis)   # most important town names (vector basemap only)
                 contourset = ax.pcolormesh(self.mapEtaPointsLongitudes, self.mapEtaPointsLatitudes, self.mapEta[index], shading='gouraud', cmap="jet", vmin=vmin, vmax=vmax, zorder=1)
 #               Todo: Fix triangulation errors
 #                 contourset = ax.tripcolor(self.mapWaterPointsLongitudes, self.mapWaterPointsLatitudes, self.mapWaters[index], shading='gouraud', cmap="jet", vmin=vmin, vmax=vmax, zorder=1)
@@ -2916,6 +2930,7 @@ class Grapher:
             swathEta = np.max(self.mapEta, axis=0)
             fig, ax = plt.subplots()
             plt.imshow(img, alpha=0.5, extent=self.backgroundAxis, aspect=aspectRatio, zorder=2)
+            basemap.label(plt.gca(), self.backgroundAxis)   # most important town names (vector basemap only)
             contourset = ax.pcolormesh(self.mapEtaPointsLongitudes, self.mapEtaPointsLatitudes, swathEta, shading='gouraud', cmap="jet", vmin=vmin, vmax=vmax, zorder=1)
             plt.axis(plotAxis)
             self.styleMapAxes(plt.gca(), "Eta Swath")
@@ -3002,6 +3017,7 @@ class Grapher:
             def drawVelocityFrame(index):
                 fig, ax = plt.subplots(figsize=(9,9), dpi=MAP_DPI)
                 plt.imshow(img, extent=self.backgroundAxis, alpha=0.6, aspect=aspectRatio, zorder=2)
+                basemap.label(plt.gca(), self.backgroundAxis)   # most important town names (vector basemap only)
                 field = velocityRasterizer.imshow(ax, self.mapVelocitySpeeds[index], cmap=velocityCmap, vmin=vmin, vmax=vmax, aspect=aspectRatio, zorder=1)
                 ax.scatter(self.velocityLongitudes, self.velocityLatitudes, label="Datapoints", color=datapointColor, edgecolors="white", linewidths=0.5, s=30, zorder=3)
 
@@ -3033,6 +3049,7 @@ class Grapher:
             velocityTriangulation = Triangulation(self.mapVelocityPointsLongitudes, self.mapVelocityPointsLatitudes, triangles=self.mapVelocityTriangles, mask=swathMaskedTriangles)
             fig, ax = plt.subplots(figsize=(9,9), dpi=MAP_DPI)
             plt.imshow(img, alpha=0.5, extent=self.backgroundAxis, aspect=aspectRatio, zorder=2)
+            basemap.label(plt.gca(), self.backgroundAxis)   # most important town names (vector basemap only)
             ax.tripcolor(velocityTriangulation, swathVelocity, shading='gouraud', cmap=velocityCmap, vmin=vmin, vmax=vmax, zorder=1)
             ax.scatter(self.velocityLongitudes, self.velocityLatitudes, label="Datapoints", color=datapointColor, edgecolors="white", linewidths=0.5, s=30, zorder=3)
             plt.axis(plotAxis)
@@ -3067,6 +3084,7 @@ class Grapher:
                 fig, ax = plt.subplots(figsize=mapFigureSize)
                 waveTriangulation.set_mask(waveMask(index))
                 plt.imshow(img, extent=self.backgroundAxis, aspect=aspectRatio)
+                basemap.label(plt.gca(), self.backgroundAxis)   # most important town names (vector basemap only)
                 contours = [ax.tricontourf(waveTriangulation, self.mapSWH[index], levelBoundaries, alpha=0.5, vmin=vmin, vmax=vmax)]
                 contourset = contours[0]
                 plt.axis(plotAxis)
@@ -3102,6 +3120,7 @@ class Grapher:
             waveTriangulation = Triangulation(self.mapWavePointsLongitudes, self.mapWavePointsLatitudes, triangles=self.mapWaveTriangles, mask=self.mapWaveMaskedTriangles)
             fig, ax = plt.subplots(figsize=mapFigureSize)
             plt.imshow(img, alpha=0.5, extent=self.backgroundAxis, aspect=aspectRatio, zorder=2)
+            basemap.label(plt.gca(), self.backgroundAxis)   # most important town names (vector basemap only)
             contourset = ax.tricontourf(waveTriangulation, swathSWH, levelBoundaries, alpha=0.5, vmin=vmin, vmax=vmax, zorder=1)
             ax.scatter(self.waveLongitudes, self.waveLatitudes, label="Datapoints")
             if(self.tideExists):
