@@ -25,6 +25,7 @@ import getpass
 import mimetypes
 import os
 import smtplib
+import socket
 import stat
 import subprocess
 import sys
@@ -35,12 +36,31 @@ from email.utils import formatdate, make_msgid
 CONFIG = os.path.expanduser("~/.config/send_mail.ini")
 DEFAULT_TO = "arash_rafiee@uri.edu"
 SENDER_DOMAIN = "unity.rc.umass.edu"
-# Seconds to wait on each mail-server reply. 30 s timed out on a compute node (2026-12-09) for both
-# the ~8 MB check-graph email and the small final email; give a slow link or a busy server more time.
+# Seconds to wait on each mail-server reply (was 30 s).
 SMTP_TIMEOUT = 180
 # Stop trying further mail servers once this many seconds have gone by, so a slow send does not
 # hold up the forecast post-processing for long.
 SEND_BUDGET = 400
+
+
+class SMTP4(smtplib.SMTP):
+    """smtplib.SMTP over IPv4 only. Unity compute nodes have an IPv6 address but cannot reach
+    mail servers over IPv6 (the connection hangs), so a host with an IPv6 record timed out."""
+
+    def _get_socket(self, host, port, timeout):
+        err = None
+        for family, kind, proto, _, addr in socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM):
+            sock = socket.socket(family, kind, proto)
+            try:
+                sock.settimeout(timeout)
+                if self.source_address:
+                    sock.bind(self.source_address)
+                sock.connect(addr)
+                return sock
+            except OSError as e:
+                err = e
+                sock.close()
+        raise err or OSError(f"no IPv4 address for {host}")
 
 
 def mx_hosts(domain):
@@ -81,7 +101,7 @@ def send_direct(msg, recipients):
             if last is not None and time.monotonic() - start > SEND_BUDGET:
                 break
             try:
-                with smtplib.SMTP(host, 25, local_hostname=SENDER_DOMAIN, timeout=SMTP_TIMEOUT) as s:
+                with SMTP4(host, 25, local_hostname=SENDER_DOMAIN, timeout=SMTP_TIMEOUT) as s:
                     s.ehlo()
                     if s.has_extn("starttls"):
                         s.starttls()
@@ -136,7 +156,7 @@ def main():
             msg.add_attachment(f.read(), maintype=maintype, subtype=subtype, filename=os.path.basename(path))
 
     if cfg:
-        with smtplib.SMTP(cfg.get("host", "smtp.gmail.com"), cfg.getint("port", 587), timeout=SMTP_TIMEOUT) as s:
+        with SMTP4(cfg.get("host", "smtp.gmail.com"), cfg.getint("port", 587), timeout=SMTP_TIMEOUT) as s:
             s.starttls()
             s.login(cfg["user"], cfg["app_password"].replace(" ", ""))
             s.send_message(msg, to_addrs=recipients)
