@@ -269,11 +269,12 @@ WATER_VIDEO_FIELD_ALPHA = 0.95       # opacity of the ADCIRC field
 WATER_VIDEO_LAND_COLOR = "#c4c4c4"   # dry land / outside the mesh; mid gray stays gray if a player brightens video
 WATER_VIDEO_COASTLINE = True         # thin line around the always-wet area
 WATER_VIDEO_COASTLINE_COLOR = "#555555"
-# Gray land / white water map (coastline, ponds, county lines) drawn from the vector basemap,
-# maps/vector/ from tools/fetch_vector_basemap.py (USGS NHD, US Census), when it covers the region
+# Gray land / white water map (coastline, lakes, boundary lines) drawn from the vector basemap,
+# maps/vector/ from tools/fetch_vector_basemap.py (USGS NHD and US Census near the coast,
+# Natural Earth for the wide regions)
 WATER_VIDEO_STREET_BASEMAP = True
 WATER_VIDEO_STREET_SHADE = 0.8       # multiplies the basemap brightness; lower is darker gray land
-WATER_VIDEO_STREET_CREDIT = True     # credit line from maps/vector/vector.json in the corner
+WATER_VIDEO_STREET_CREDIT = True     # credit line of the basemap layer (its vector.json) in the corner
 WATER_VIDEO_STATE_BORDERS = "StateBorders.json"   # from tools/fetch_vector_basemap.py --borders; "" hides them
 WATER_VIDEO_BASEMAP = False          # True draws the --backgroundChoice photo under the field
 WATER_VIDEO_BASEMAP_ALPHA = 0.35     # how strongly the faded photo shows
@@ -966,12 +967,9 @@ class Grapher:
     
     def backgroundImage(self, height=1400):
         """The --backgroundChoice background for the map graphs, stored south-up (row 0 at the
-        south edge) as they draw it with extent=self.backgroundAxis: the gray street map cut from
-        the master basemap (basemap.py) when it covers the region, else the region's own picture."""
-        gray = basemap.crop(self.backgroundAxis, height)
-        if gray is None:
-            return mpimg.imread(self.backgroundMap)
-        return np.repeat(gray[::-1, :, None], 3, axis=2)
+        south edge) as they draw it with extent=self.backgroundAxis: the gray vector map
+        (basemap.py), or the region's own picture file if no basemap layer covers the region."""
+        return basemap.picture(self.backgroundAxis, self.backgroundMap, height)
 
     def drawStationMap(self, graph_directory):
         """closest_points.png: every station of the run drawn on the --backgroundChoice map,
@@ -981,28 +979,56 @@ class Grapher:
         west, east, north, south = self.backgroundAxis
         mapAspect = groundAspect(south, north)
         aspectRatio = (east - west) / ((north - south) * mapAspect)   # map width / height on the ground
-        # (type, marker, color, station lons, lats, names, model lons, model lats)
-        groups = []
-        if(self.windExists):
-            groups.append(("Wind", "o", "C2", self.obsLongitudes, self.obsLatitudes, self.obsLabels, self.windLongitudes, self.windLatitudes))
+        def stationList(lons, lats, names, modelLons, modelLats):
+            """[(lon, lat, name, [model points])]; a type without station positions uses its model points."""
+            aligned = len(modelLons) == len(lons) and len(lons) > 0
+            if len(lons) == 0:
+                lons, lats, aligned = modelLons, modelLats, False
+            return [(lon, lat, name, [(modelLons[i], modelLats[i])] if aligned else [])
+                    for i, (lon, lat, name) in enumerate(zip(lons, lats, names))]
+
+        def sameSite(a, b):
+            """A wind station and a tide gauge at one site: the same name, or within about 1 km."""
+            if str(a[2]).strip().lower() == str(b[2]).strip().lower():
+                return True
+            return math.hypot((a[0] - b[0]) * math.cos(math.radians(a[1])), a[1] - b[1]) < 0.01
+
+        wind = stationList(self.obsLongitudes, self.obsLatitudes, self.obsLabels, self.windLongitudes, self.windLatitudes) if self.windExists else []
+        tide, nest = [], []
         if(self.waterExists):
-            # NOAA tide gauges and NEST sensors as two groups, each with its station and model points
-            for typeName, marker, color, wanted in (("NOAA tide gauge", "o", "C0", False), ("NEST water-level sensor", "s", "C3", True)):
+            # NOAA tide gauges and NEST sensors apart, each with its station and model points
+            for wanted, target in ((False, tide), (True, nest)):
                 picked = [i for i in range(len(self.tideLabels)) if ((i < len(self.tideSources) and self.tideSources[i] == "NEST") == wanted)]
-                if picked:
-                    groups.append((typeName, marker, color,
-                                   [self.tideLongitudes[i] for i in picked], [self.tideLatitudes[i] for i in picked], [self.tideLabels[i] for i in picked],
-                                   [self.waterLongitudes[i] for i in picked if i < len(self.waterLongitudes)],
-                                   [self.waterLatitudes[i] for i in picked if i < len(self.waterLatitudes)]))
+                if picked and len(self.waterLongitudes) >= max(picked) + 1:
+                    target.extend(stationList([self.tideLongitudes[i] for i in picked], [self.tideLatitudes[i] for i in picked],
+                                              [self.tideLabels[i] for i in picked],
+                                              [self.waterLongitudes[i] for i in picked], [self.waterLatitudes[i] for i in picked]))
+                elif picked:
+                    target.extend(stationList([self.tideLongitudes[i] for i in picked], [self.tideLatitudes[i] for i in picked],
+                                              [self.tideLabels[i] for i in picked], [], []))
+        # A site with a wind station and a tide gauge is one marker (green); wind only red, tide gauge only blue
+        both, windOnly, tideOnly = [], [], list(tide)
+        for station in wind:
+            match = next((gauge for gauge in tideOnly if sameSite(station, gauge)), None)
+            if match is None:
+                windOnly.append(station)
+            else:
+                tideOnly.remove(match)
+                both.append((match[0], match[1], match[2], station[3] + match[3]))
+        # (type, marker, color, [(lon, lat, name, [model points])])
+        groups = [("Wind and tide gauge", "o", "C2", both),
+                  ("Wind only" if tide else "Wind", "o", "C3", windOnly),
+                  ("Tide gauge only" if wind else "NOAA tide gauge", "o", "C0", tideOnly),
+                  ("NEST water-level sensor", "s", "C1", nest)]
         if(self.wavesExists):
-            groups.append(("Waves", "s", "C4", self.buoyLongitudes, self.buoyLatitudes, self.buoyLabels, self.waveLongitudes, self.waveLatitudes))
+            groups.append(("Waves", "s", "C4", stationList(self.buoyLongitudes, self.buoyLatitudes, self.buoyLabels, self.waveLongitudes, self.waveLatitudes)))
         if(self.rainExists):
-            groups.append(("Rain", "^", "C9", self.gaugeLongitudes, self.gaugeLatitudes, self.gaugeLabels, self.rainLongitudes, self.rainLatitudes))
+            groups.append(("Rain", "^", "C9", stationList(self.gaugeLongitudes, self.gaugeLatitudes, self.gaugeLabels, self.rainLongitudes, self.rainLatitudes)))
         if(self.meshExists):
-            groups.append(("Assets", "D", "C3", self.assetLongitudes, self.assetLatitudes, self.assetLabels, self.elevationLongitudes, self.elevationLatitudes))
+            groups.append(("Assets", "D", "C6", stationList(self.assetLongitudes, self.assetLatitudes, self.assetLabels, self.elevationLongitudes, self.elevationLatitudes)))
         if(self.velocityExists):
-            groups.append(("Velocity", "v", "C5", [], [], self.velocityLabels, self.velocityLongitudes, self.velocityLatitudes))
-        groups = [g for g in groups if len(g[3]) > 0 or len(g[6]) > 0]
+            groups.append(("Velocity", "v", "C5", stationList([], [], self.velocityLabels, self.velocityLongitudes, self.velocityLatitudes)))
+        groups = [g for g in groups if len(g[3]) > 0]
         if not groups:
             return
         mapWidth = 9.5
@@ -1012,41 +1038,39 @@ class Grapher:
         ax.imshow(img, extent=self.backgroundAxis, aspect=mapAspect)
         ax.set_xlim(west, east)
         ax.set_ylim(south, north)
-        ax.set_xlabel("longitude", fontsize=10)
-        ax.set_ylabel("latitude", fontsize=10)
-        ax.tick_params(labelsize=8)
+        ax.set_xlabel("Longitude", fontsize=15)
+        ax.set_ylabel("Latitude", fontsize=15)
+        ax.tick_params(labelsize=13)
         fig.richampBannerDrawn = True   # the banner is the subtitle here, not a band above the map
-        fig.suptitle("Station locations", fontsize=14, fontweight="bold")
+        fig.suptitle("Station locations", fontsize=16, fontweight="bold")
         subtitle = bannerSubtitle(self.stormBanner)
         if subtitle:
-            ax.set_title(subtitle, fontsize=10.5, color="0.25")
+            ax.set_title(subtitle, fontsize=11.5, color="0.25")
         listAx.axis("off")
         number = 0
         lines = []   # (text, color, bold)
         modelDrawn = False
-        for typeName, marker, color, lons, lats, names, modelLons, modelLats in groups:
-            # stations as the run lists them; a type without station positions uses its model points
-            if len(lons) == 0:
-                lons, lats = modelLons, modelLats
-            if len(modelLons) == len(lons) and len(modelLons) > 0:
-                for lon, lat, modelLon, modelLat in zip(lons, lats, modelLons, modelLats):
+        for typeName, marker, color, stations in groups:
+            for lon, lat, name, modelPoints in stations:
+                for modelLon, modelLat in modelPoints:
                     ax.plot([lon, modelLon], [lat, modelLat], color="0.2", linewidth=0.6, zorder=3)
-                ax.scatter(modelLons, modelLats, marker="x", s=28, color="0.2", linewidths=0.9, zorder=4,
-                           label=None if modelDrawn else "point the model is read at")
-                modelDrawn = True
-            ax.scatter(lons, lats, marker=marker, s=190, color=color, edgecolors="white", linewidths=1.0, zorder=5, label=typeName)
+                    ax.scatter([modelLon], [modelLat], marker="x", s=28, color="0.2", linewidths=0.9, zorder=4,
+                               label=None if modelDrawn else "point the model is read at")
+                    modelDrawn = True
+            ax.scatter([st[0] for st in stations], [st[1] for st in stations], marker=marker, s=190, color=color,
+                       edgecolors="white", linewidths=1.0, zorder=5, label=typeName)
             lines.append((typeName, color, True))
-            for lon, lat, name in zip(lons, lats, names):
+            for lon, lat, name, _ in stations:
                 number += 1
                 ax.text(lon, lat, str(number), ha="center", va="center", fontsize=6.5, color="white", fontweight="bold", zorder=6)
                 lines.append((f"{number:>2}  {name}", "0.15", False))
-        ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.07), ncol=3, fontsize=11, frameon=False,
-                  markerscale=1.1, handletextpad=0.5, columnspacing=1.8)
+        ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.08), ncol=2, fontsize=14, frameon=False,
+                  markerscale=1.25, handletextpad=0.5, columnspacing=2.2)
         # the list beside the map, in two columns when it is long
         columns = 2 if len(lines) > 34 else 1
         perColumn = -(-len(lines) // columns)
-        fontSize = 10 if perColumn <= 30 else 8
-        lineHeight = min(0.028, 0.96 / max(perColumn, 1))
+        fontSize = 12 if perColumn <= 26 else 9
+        lineHeight = min(0.034, 0.96 / max(perColumn, 1))
         for column in range(columns):
             for row, (label, color, bold) in enumerate(lines[column * perColumn:(column + 1) * perColumn]):
                 listAx.text(0.02 + column * 0.5, 0.98 - row * lineHeight, label, transform=listAx.transAxes, ha="left", va="top",
@@ -1447,9 +1471,9 @@ class Grapher:
                     ax.text(lon, lat, name, ha=align, va="center", fontsize=fontSizes["region"], color="#666666",
                             path_effects=halo, zorder=5, clip_on=True)
 
-            if streetMap is not None and WATER_VIDEO_STREET_CREDIT and basemap.credit():
+            if streetMap is not None and WATER_VIDEO_STREET_CREDIT and basemap.credit(self.backgroundAxis):
                 # Source credit, small in the lower-right corner of the map
-                ax.annotate(basemap.credit(), (1, 0), xycoords="axes fraction", xytext=(-4, 3),
+                ax.annotate(basemap.credit(self.backgroundAxis), (1, 0), xycoords="axes fraction", xytext=(-4, 3),
                             textcoords="offset points", ha="right", va="bottom", fontsize=6, color="#333333",
                             path_effects=halo, zorder=6)
 

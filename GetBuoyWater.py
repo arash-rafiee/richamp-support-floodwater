@@ -114,6 +114,11 @@ def download_coops_water_level_csv(stationId, startDateObject, endDateObject, fi
     out.to_csv(file_path, index=False)
 
 
+def isCoopsId(stationId):
+    """True for a NOAA CO-OPS station number (7 digits, e.g. 8452660)."""
+    return str(stationId).strip().isdigit() and len(str(stationId).strip()) == 7
+
+
 class GetBuoyWater:
     def __init__(self, STATIONS_FILE="", OBS_WATER_DATA_FILE="", startDateObject="", endDateObject="", usePredicted=False):
         temp_directory = OBS_WATER_DATA_FILE[0:OBS_WATER_DATA_FILE.rfind("/") + 1]
@@ -383,6 +388,11 @@ class GetBuoyWater:
                     print(f"Error processing USGS data for URL {url}: {str(e)}")
                     badStations.append(stationDict)
             else:
+                if not isCoopsId(stationId):
+                    # a model readout point with a placeholder id ("0", "1"), not a NOAA station:
+                    # nothing to download, the graphs show the model only
+                    print(f"No NOAA station id for {stationName} (id {stationId}); model only", flush=True)
+                    continue
     # https://opendap.co-ops.nos.noaa.gov/erddap/tabledap/IOOS_Hourly_Height_Verified_Water_Level.htmlTable?STATION_ID%2CDATUM%2CBEGIN_DATE%2CEND_DATE%2Ctime%2CWL_VALUE%2CSIGMA&STATION_ID=%228452660%22&DATUM%3E=%22MSL%22&BEGIN_DATE%3E=%222024-07-29%22&END_DATE%3E=%222024-08-10%22
                 url = "https://opendap.co-ops.nos.noaa.gov/erddap/tabledap/IOOS_Hourly_Height_Verified_Water_Level.mat?STATION_ID%2CDATUM%2CBEGIN_DATE%2CEND_DATE%2Ctime%2CWL_VALUE%2CSIGMA&STATION_ID=%22"  + stationId + "%22&DATUM%3E=%22MSL%22&BEGIN_DATE%3E=%22" + startDateFormat + "%22&END_DATE%3E=%22" + endDateFormat + "%22"
                 

@@ -4,6 +4,7 @@ import math
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.image as mpimg
+import basemap
 from matplotlib.cm import ScalarMappable
 from matplotlib.tri import Triangulation
 from matplotlib.colors import LogNorm
@@ -315,7 +316,7 @@ class SpectrumGrapher:
         plt.savefig(graph_directory + 'closest_points.png')
         plt.close()
         
-        img = mpimg.imread(self.backgroundMap)
+        img = basemap.picture(self.backgroundAxis, self.backgroundMap)   # gray vector map, south-up
         plotAxis = [self.backgroundAxis[0], self.backgroundAxis[1], self.backgroundAxis[3], self.backgroundAxis[2]]
         aspectRatio = (self.backgroundAxis[1] - self.backgroundAxis[0]) / (self.backgroundAxis[2] - self.backgroundAxis[3])
 #         img = mpimg.imread('subsetFlipped.png')

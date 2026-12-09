@@ -1,18 +1,23 @@
 """
 Download and trim the vector basemap that basemap.py draws the map backgrounds from.
 
-It covers the Coast Guard study area (Long Island to Cape Cod) and is saved to
-maps/vector/:
-  land.geojson.zip      land with the coastline and ponds cut out (USGS NHD 1:24,000
-                        water, ~8 m detail; ponds and reservoirs over POND_KM2 only)
-  county_lines.geojson  county boundaries on land (US Census)
-  places.csv            towns and villages with their 2020 population, used to pick
-                        the most important names (US Census, USGS GNIS)
+Two layers, each a folder with the same four files:
+  land.geojson.zip      land with the coastline and lakes cut out
+  boundaries.geojson    county (detailed) or state/country (regional) lines on land
+  places.csv            places with their population, used to pick the most important names
   vector.json           the box, credit line and settings
 
-Run it once (about an hour; the USGS server is slow and drops connections, so the
-NHD tiles are cached and a rerun resumes):
+maps/vector/           detailed: the Coast Guard study area, Long Island to Cape Cod Bay.
+                       USGS NHD 1:24,000 water (~8 m; ponds and reservoirs over POND_KM2),
+                       US Census counties and 2020 town populations, USGS GNIS villages.
+maps/vector/regional/  every other --backgroundChoice region (East Coast, Atlantic, Gulf,
+                       Florida, Midwest, Hawaii): Natural Earth 1:10m (~400 m; lakes over
+                       REGION_LAKE_KM2), state, province and country lines, city populations.
+
+Run it once (about an hour for the detailed layer; the USGS server is slow and drops
+connections, so the NHD tiles are cached and a rerun resumes; the regional layer takes a minute):
     python tools/fetch_vector_basemap.py
+    python tools/fetch_vector_basemap.py --regional-only
     python tools/fetch_vector_basemap.py --borders     # also StateBorders.json for the water video
 
 Needs geopandas and shapely (both in the floodwater env).
@@ -35,8 +40,9 @@ from datetime import date
 
 import numpy as np
 
-BOX = (-73.75, 40.5, -69.85, 42.15)   # west, south, east, north
-STATES = {"09": "CT", "25": "MA", "36": "NY", "44": "RI"}
+BOX = (-74.4, 39.7, -69.6, 42.45)     # west, south, east, north: Long Island to Cape Cod Bay
+STATES = {"09": "CT", "25": "MA", "34": "NJ", "36": "NY", "44": "RI"}
+GRID = (-73.75, 40.5)               # NHD tiles are TILE-degree cells counted from here, clipped to BOX
 NHD = "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer"
 TIGER = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb"
 GNIS = "https://prd-tnm.s3.amazonaws.com/StagedProducts/GeographicNames/DomesticNames/DomesticNames_{}_Text.zip"
@@ -47,6 +53,12 @@ DETAIL = 0.00008     # shapes are simplified to about 8 m
 SEAM = 0.00003       # water is grown ~3 m to close the gaps between NHD pieces
 POND_KM2 = 0.1       # ponds and reservoirs smaller than this stay land
 SEA_KEEP = 0.02      # land more than ~2 km off the real shore is sea (NHD sea stops at the 3-mile state limit)
+REGION_BOX = (-161.0, 16.0, -45.0, 50.0)   # Hawaii to the mid-Atlantic
+REGION_DETAIL = 0.004   # ~400 m, about a pixel of the smallest regional map (Florida)
+REGION_LAKE_KM2 = 300   # lakes smaller than this stay land on the regional maps
+REGION_COUNTRIES = ("USA", "CAN", "MEX", "CUB", "BHS")   # state/province lines drawn for these
+NATURAL_EARTH = "https://naciscdn.org/naturalearth/10m/{}.zip"
+REGION_CREDIT = "Map data: Natural Earth"
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "maps", "vector")
 
 
@@ -95,11 +107,14 @@ def cached(path, make):
 
 def waterTiles(cache):
     west, south, east, north = BOX
-    tiles = [(round(x, 3), round(y, 3), round(min(x + TILE, east), 3), round(min(y + TILE, north), 3))
-             for x in np.arange(west, east, TILE) for y in np.arange(south, north, TILE)]
+    columns = range(math.floor((west - GRID[0]) / TILE), math.ceil((east - GRID[0]) / TILE))
+    rows = range(math.floor((south - GRID[1]) / TILE), math.ceil((north - GRID[1]) / TILE))
+    tiles = [(round(max(GRID[0] + i * TILE, west), 3), round(max(GRID[1] + j * TILE, south), 3),
+              round(min(GRID[0] + (i + 1) * TILE, east), 3), round(min(GRID[1] + (j + 1) * TILE, north), 3))
+             for i in columns for j in rows]
     features = {}
     for number, tile in enumerate(tiles, 1):
-        path = os.path.join(cache, f"tile_{tile[0]}_{tile[1]}.json")
+        path = os.path.join(cache, "tile_{}_{}_{}_{}.json".format(*tile))
         if not os.path.exists(path):
             print(f"NHD tile {number}/{len(tiles)} {tile}", flush=True)
         # sea, bays, rivers and canals (Area layer), then lakes, reservoirs and estuaries (Waterbody layer)
@@ -187,6 +202,66 @@ def buildPlaces(cache):
     return rows
 
 
+def buildRegional(cache, out):
+    """The regional layer from Natural Earth 1:10m, written to out (four files like the detailed layer)."""
+    import geopandas
+    import shapely
+    from shapely.geometry import box, mapping
+
+    def layer(name):
+        path = os.path.join(cache, os.path.basename(name) + ".zip")
+        cached(path, lambda: download(NATURAL_EARTH.format(name)))
+        frame = geopandas.read_file("zip://" + path)
+        return frame[frame.intersects(box(*REGION_BOX))]
+
+    area = box(*REGION_BOX)
+    land = shapely.union_all(list(layer("physical/ne_10m_land").geometry) + list(layer("physical/ne_10m_minor_islands").geometry))
+    lakes = layer("physical/ne_10m_lakes")
+    shapes = lakes.geometry.values
+    latitude = shapely.get_y(shapely.centroid(shapes))
+    km2 = shapely.area(shapes) * 111.32 ** 2 * np.cos(np.radians(latitude))   # square degrees to km2
+    lakes = shapely.union_all(list(lakes[km2 >= REGION_LAKE_KM2].geometry))
+    land = land.difference(lakes).intersection(area).simplify(REGION_DETAIL).buffer(0)
+    land = shapely.set_precision(land, 0.0001)
+    print("regional land ready", flush=True)
+
+    states = layer("cultural/ne_10m_admin_1_states_provinces_lines")
+    states = states[states["ADM0_A3"].isin(REGION_COUNTRIES)]
+    countries = layer("cultural/ne_10m_admin_0_boundary_lines_land")
+    features = []
+    for geometry in list(states.geometry) + list(countries.geometry):
+        lines = shapely.set_precision(geometry.simplify(REGION_DETAIL).intersection(land), 0.0001)
+        if not lines.is_empty:
+            features.append({"type": "Feature", "properties": {}, "geometry": mapping(lines)})
+
+    places = layer("cultural/ne_10m_populated_places_simple")
+    rows = sorted(((" ".join(p["name"].split()), int(p["pop_max"]), float(p["longitude"]), float(p["latitude"]))
+                   for _, p in places.iterrows()), key=lambda row: -row[1])
+    writeLayer(out, land, {"type": "FeatureCollection", "features": features}, rows,
+               {"box": list(REGION_BOX), "credit": REGION_CREDIT, "lake_km2": REGION_LAKE_KM2,
+                "detail_deg": REGION_DETAIL, "made": date.today().isoformat()})
+
+
+def writeLayer(out, land, boundaries, places, info):
+    from shapely.geometry import mapping
+    os.makedirs(out, exist_ok=True)
+    with zipfile.ZipFile(os.path.join(out, "land.geojson.zip"), "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("land.geojson", json.dumps({"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {}, "geometry": mapping(land)}]}))
+    with open(os.path.join(out, "boundaries.geojson"), "w") as file:
+        json.dump(boundaries, file)
+    with open(os.path.join(out, "places.csv"), "w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(["name", "population", "lon", "lat"])
+        for name, population, lon, lat in places:
+            writer.writerow([name, population, f"{lon:.5f}", f"{lat:.5f}"])
+    with open(os.path.join(out, "vector.json"), "w") as file:
+        json.dump(info, file, indent=1)
+    for name in sorted(os.listdir(out)):
+        if os.path.isfile(os.path.join(out, name)):
+            print(f"{os.path.join(os.path.basename(out), name):32s} {os.path.getsize(os.path.join(out, name)) / 1e6:6.2f} MB", flush=True)
+
+
 def writeStateBorders(output, box):
     """Save the borders shared by two states inside box [west, south, east, north] as lon/lat polylines."""
     query_ = urllib.parse.urlencode({
@@ -242,28 +317,16 @@ def main():
                         help="folder for the downloaded NHD tiles and name lists (a rerun resumes from it)")
     parser.add_argument("--out", default=OUT, help="output folder (default maps/vector)")
     parser.add_argument("--borders", action="store_true", help="also write StateBorders.json for the water video")
+    parser.add_argument("--regional-only", action="store_true", help="only rebuild the regional layer (a minute)")
     args = parser.parse_args()
     os.makedirs(args.cache, exist_ok=True)
-    os.makedirs(args.out, exist_ok=True)
-    from shapely.geometry import mapping
 
-    land = buildLand(args.cache)
-    landJson = json.dumps({"type": "FeatureCollection", "features": [
-        {"type": "Feature", "properties": {}, "geometry": mapping(land)}]})
-    with zipfile.ZipFile(os.path.join(args.out, "land.geojson.zip"), "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("land.geojson", landJson)
-    with open(os.path.join(args.out, "county_lines.geojson"), "w") as file:
-        json.dump(buildCountyLines(land), file)
-    with open(os.path.join(args.out, "places.csv"), "w", newline="", encoding="utf-8") as file:
-        writer = csv.writer(file)
-        writer.writerow(["name", "population", "lon", "lat"])
-        for name, population, lon, lat in buildPlaces(args.cache):
-            writer.writerow([name, population, f"{lon:.5f}", f"{lat:.5f}"])
-    with open(os.path.join(args.out, "vector.json"), "w") as file:
-        json.dump({"box": list(BOX), "credit": CREDIT, "pond_km2": POND_KM2, "detail_deg": DETAIL,
-                   "made": date.today().isoformat()}, file, indent=1)
-    for name in sorted(os.listdir(args.out)):
-        print(f"{name:24s} {os.path.getsize(os.path.join(args.out, name)) / 1e6:6.2f} MB", flush=True)
+    buildRegional(args.cache, os.path.join(args.out, "regional"))
+    if not args.regional_only:
+        land = buildLand(args.cache)
+        writeLayer(args.out, land, buildCountyLines(land), buildPlaces(args.cache),
+                   {"box": list(BOX), "credit": CREDIT, "pond_km2": POND_KM2, "detail_deg": DETAIL,
+                    "made": date.today().isoformat()})
     if args.borders:
         writeStateBorders(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "StateBorders.json"),
                           (-76.0, 38.5, -69.0, 43.0))

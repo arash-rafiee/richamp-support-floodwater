@@ -60,7 +60,13 @@ def main():
 #                 if file.endswith('.trk'):
 #                     track = file
 #                     break
-            stormName, stormClass = generateParametricInput.main(args.indir + "/" + track)
+            # the parametric wind and rain are made here too; if they fail the storm fields below are
+            # still written, so the run keeps its NHC_<date>_Advisory<nn> folder name and banner
+            try:
+                stormName, stormClass = generateParametricInput.main(args.indir + "/" + track)
+            except Exception as error:
+                print("Parametric wind/rain failed (" + repr(error) + "); run.properties is still written", flush=True)
+                stormName, stormClass = "", ""
             f.write("stormname : " + stormName + "\n")
             f.write("stormclass : " + stormClass + "\n")
             f.write("stormtype : nhc\n")
