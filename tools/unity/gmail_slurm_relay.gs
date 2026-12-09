@@ -67,6 +67,17 @@ const CONFIG = {
   checkFolder: 'RICHAMP Check Graphs',
 };
 
+// Place of the review sentence in the "Forecast Complete" body; filled in when the email is sent
+// (reviewLine): SEND NOW = reviewed by the modeling team, otherwise released after the hold.
+const REVIEW_MARK = '%%REVIEW%%';
+
+function reviewLine(mail, pressedSendNow) {
+  const text = pressedSendNow
+    ? 'The modeling team reviewed these results before this email was released.'
+    : `These results were released automatically after a ${CONFIG.delayMinutes}-minute review window.`;
+  return mail.body.replace(REVIEW_MARK, text);
+}
+
 const FIELDS = ['ID', 'Name', 'Partition', 'Nodes', 'Start', 'End', 'Elapsed',
                 'Exit Code', 'Exit state', 'Node List', 'Work dir', 'Std out',
                 'Maximum memory usage per node', 'Comment'];
@@ -99,7 +110,7 @@ function relaySlurmEmails() {
         if (!mail.ready || !waitMs) {   // failures, or no hold: send at once
           props.setProperty(key, now);   // mark first: never send twice
           const to = mail.ready ? readyTo : CONFIG.failureRecipients;
-          GmailApp.sendEmail(to.join(','), mail.subject, mail.body, {name: CONFIG.senderName});
+          GmailApp.sendEmail(to.join(','), mail.subject, reviewLine(mail, false), {name: CONFIG.senderName});
           return;
         }
         if (!props.getProperty('held_' + id)) {   // first sight: tell the reviewer, start the clock
@@ -112,7 +123,8 @@ function relaySlurmEmails() {
         const heldSince = Number(props.getProperty('held_' + id));
         if (!props.getProperty('send_' + id) && Date.now() - heldSince < waitMs) return;   // still on hold
         props.setProperty(key, now);
-        GmailApp.sendEmail(readyTo.join(','), mail.subject, mail.body, {name: CONFIG.senderName});
+        GmailApp.sendEmail(readyTo.join(','), mail.subject, reviewLine(mail, !!props.getProperty('send_' + id)),
+                           {name: CONFIG.senderName});
         console.log('Sent: ' + mail.subject);
       });
     });
@@ -152,6 +164,10 @@ function audience(job, mail) {
 /** Private "[HOLD]" email to the reviewer: what will be sent, when, and STOP / SEND NOW buttons. */
 function sendHoldNotice(id, mail, props, to) {
   to = to || recipients();
+  mail = Object.assign({}, mail, {body: mail.body.replace(REVIEW_MARK,
+    '[SEND NOW: "The modeling team reviewed these results before this email was released."  ' +
+    'No button: "These results were released automatically after a ' + CONFIG.delayMinutes +
+    '-minute review window."]')});
   const url = CONFIG.webAppUrl || ScriptApp.getService().getUrl() || '';
   const link = a => url + '?a=' + a + '&id=' + encodeURIComponent(id) +
                     '&t=' + encodeURIComponent(props.getProperty('token_' + id));
@@ -327,17 +343,25 @@ function compose(job) {
   const ok = job.state === 'COMPLETED' && /^0(:0)?$/.test(job['Exit Code'] || '0');
   const ready = (job.Comment.match(/Files ready at:\s*(\S+)/) || [])[1];
   const cycle = (job.Comment.match(/Cycle:\s*(\d{10})/) || [])[1] || '';
+  // top-level impacts written by tools/unity/forecast_summary.py: "Surge: <text>; Wind: <text>;"
+  const surge = ((job.Comment.match(/Surge:\s*([^;]*);/) || [])[1] || '').trim();
+  const wind = ((job.Comment.match(/Wind:\s*([^;]*);/) || [])[1] || '').trim();
   if (ok && ready) {
     const runName = ready.replace(/\/+$/, '').split('/').pop();
     const w = describeRun(runName);
+    const impacts = [];
+    if (surge) impacts.push(`- Peak surge: ${surge} (highest ADCIRC surge at the NOAA tide gauges)`);
+    if (wind) impacts.push(`- Maximum wind speed: ${wind} (anywhere in the RICHAMP wind area)`);
     return {
       ready: true,
       runDir: ready,
       subject: subjectLine(runName, cycle),
       body: ['Hello all,', '',
              `The forecast results for ${w.body} are ready. You can find the dashboard files ` +
-             'in the following directory on Unity:', '', ready, '', CONFIG.signature, '',
-             '(This message was sent automatically when the forecast finished.)'].join('\n'),
+             'in the following directory on Unity:', '', ready, '']
+            .concat(impacts.length ? ['Top-level impacts:'].concat(impacts, ['']) : [])
+            .concat([REVIEW_MARK, '', CONFIG.signature, '',
+                     '(This message was sent automatically when the forecast finished.)']).join('\n'),
     };
   }
   const subject = `RICHAMP Forecast Delayed - post-processing job ${job.ID} ended with ${job.state}`;
@@ -378,9 +402,9 @@ function testWithLatest() {
   }
   if (!job) throw new Error('No matching Slurm email found in this mailbox.');
   const mail = compose(job);
-  GmailApp.sendEmail(CONFIG.testRecipient, '[TEST] ' + mail.subject, mail.body,
-                     {name: CONFIG.senderName});
-  Logger.log(mail.subject + '\n\n' + mail.body);
+  const body = reviewLine(mail, false);
+  GmailApp.sendEmail(CONFIG.testRecipient, '[TEST] ' + mail.subject, body, {name: CONFIG.senderName});
+  Logger.log(mail.subject + '\n\n' + body);
 }
 
 /** Start checking every CONFIG.minutes. Marks existing Slurm mail as already seen. */

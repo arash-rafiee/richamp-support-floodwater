@@ -10,7 +10,10 @@ forecastValidStart); without it the subject has the date only. Anything else is 
 The body names the run in words (describe). The same wording is used by gmail_slurm_relay.gs
 (subjectLine, describeRun); change both together.
 
-Usage: python3 forecast_email.py RUN_NAME RUN_DIR [CYCLE]
+SURGE and WIND are the impact texts from forecast_summary.py; given, the body lists them under
+"Top-level impacts".
+
+Usage: python3 forecast_email.py RUN_NAME RUN_DIR [CYCLE [SURGE [WIND]]]
 """
 import re
 import sys
@@ -57,19 +60,30 @@ def subject_line(run_name, cycle=""):
     return f"CHAMP Forecast Complete {run_name}{rerun}"
 
 
-def email(run_name, run_dir, cycle=""):
+def impacts_block(surge="", wind=""):
+    """The "Top-level impacts" lines (texts from forecast_summary.py); empty when there are none."""
+    lines = []
+    if surge:
+        lines.append(f"- Peak surge: {surge} (highest ADCIRC surge at the NOAA tide gauges)")
+    if wind:
+        lines.append(f"- Maximum wind speed: {wind} (anywhere in the RICHAMP wind area)")
+    return ("Top-level impacts:\n" + "\n".join(lines) + "\n\n") if lines else ""
+
+
+def email(run_name, run_dir, cycle="", surge="", wind=""):
     _, body_words = describe(run_name)
     subject = subject_line(run_name, cycle)
     body = (f"Hello all,\n\n"
             f"The forecast results for {body_words} are ready. You can find the dashboard files "
-            f"in the following directory on Unity:\n\n{run_dir}\n\n{SIGNATURE}\n\n"
+            f"in the following directory on Unity:\n\n{run_dir}\n\n"
+            f"{impacts_block(surge, wind)}{SIGNATURE}\n\n"
             f"(This message was sent automatically when the forecast finished.)")
     return subject, body
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 4):
+    if not 3 <= len(sys.argv) <= 6:
         sys.exit(__doc__)
-    subject, body = email(*sys.argv[1:4])
+    subject, body = email(*sys.argv[1:6])
     print(subject)
     print(body)
