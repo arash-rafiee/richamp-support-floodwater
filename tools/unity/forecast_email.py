@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Print the "RICHAMP Forecast Ready" email for a run: subject on the first line, body after it.
+"""Print the "Forecast Complete" email for a run: subject on the first line, body after it.
 
-The run name is the folder name made by runFolderName.py:
-    GFS_20261123_18Z            -> November 23 2026 18Z GFS Cycle
-    NHC_20260725_Advisory03     -> NHC Advisory 03 July 25 2026
-    ..._V02                     -> (rerun 2)
-anything else is used as it is. The subject has no commas (plain words and a dash).
-The same wording is used by gmail_slurm_relay.gs (describeRun); change both together.
+Subject: CHAMP Forecast Complete <GFS|NHC> <Forecast|Advisory> MM/DD-HHz
+    GFS_20261123_18Z                          -> CHAMP Forecast Complete GFS Forecast 11/23-18z
+    NHC_20260725_Advisory03, cycle 2026072512 -> CHAMP Forecast Complete NHC Advisory 07/25-12z
+    ..._V02                                   -> ... (rerun 2)
+The NHC folder name has no hour, so it comes from CYCLE (YYYYMMDDHH, the run.properties
+forecastValidStart); without it the subject has the date only. Anything else is used as it is.
+The body names the run in words (describe). The same wording is used by gmail_slurm_relay.gs
+(subjectLine, describeRun); change both together.
 
-Usage: python3 forecast_email.py RUN_NAME RUN_DIR
+Usage: python3 forecast_email.py RUN_NAME RUN_DIR [CYCLE]
 """
 import re
 import sys
@@ -36,9 +38,28 @@ def describe(run_name):
     return run_name + rerun, f"run {run_name}{rerun}"
 
 
-def email(run_name, run_dir):
-    subject_words, body_words = describe(run_name)
-    subject = f"RICHAMP Forecast Ready - {subject_words}"
+def subject_line(run_name, cycle=""):
+    """CHAMP Forecast Complete <GFS|NHC> <Forecast|Advisory> MM/DD-HHz (see the module docstring)."""
+    rerun = ""
+    m = re.search(r"_V(\d+)$", run_name)
+    if m:
+        rerun, run_name = f" (rerun {int(m.group(1))})", run_name[:m.start()]
+    cycle = re.sub(r"\D", "", cycle or "")
+    m = re.fullmatch(r"NHC_(\d{8})_Advisory\w+", run_name)
+    if m:
+        day = cycle[:8] if len(cycle) >= 8 else m.group(1)
+        hour = f"-{cycle[8:10]}z" if len(cycle) >= 10 else ""
+        return f"CHAMP Forecast Complete NHC Advisory {day[4:6]}/{day[6:8]}{hour}{rerun}"
+    m = re.fullmatch(r"([A-Z]+)_(\d{8})_(\d{2})Z", run_name)
+    if m and m.group(1) != "RUN":
+        day = m.group(2)
+        return f"CHAMP Forecast Complete {m.group(1)} Forecast {day[4:6]}/{day[6:8]}-{m.group(3)}z{rerun}"
+    return f"CHAMP Forecast Complete {run_name}{rerun}"
+
+
+def email(run_name, run_dir, cycle=""):
+    _, body_words = describe(run_name)
+    subject = subject_line(run_name, cycle)
     body = (f"Hello all,\n\n"
             f"The forecast results for {body_words} are ready. You can find the dashboard files "
             f"in the following directory on Unity:\n\n{run_dir}\n\n{SIGNATURE}\n\n"
@@ -47,8 +68,8 @@ def email(run_name, run_dir):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
-    subject, body = email(sys.argv[1], sys.argv[2])
+    subject, body = email(*sys.argv[1:4])
     print(subject)
     print(body)

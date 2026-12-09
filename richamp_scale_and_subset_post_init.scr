@@ -268,7 +268,10 @@ echo "Run files in $run_dir"
 #cp $indir/*.trk $output_dir
 
 #track="center"
-scontrol update JobId=$SLURM_JOBID Comment="Track: ${track}, Files ready at: ${run_dir}"
+# forecast start YYYYMMDDHH (run.properties forecastValidStart): the hour of the email subject;
+# the NHC folder name has only the date. Read by forecast_email.py and gmail_slurm_relay.gs.
+cycle=$(sed -n 's/^forecastValidStart *: *\([0-9]\{10\}\).*/\1/p' properties/run.properties 2>/dev/null | head -1)
+scontrol update JobId=$SLURM_JOBID Comment="Track: ${track}, Cycle: ${cycle}, Files ready at: ${run_dir}"
 
 # email that the run's files are ready (tools/unity/send_mail.py; no account needed).
 # Recipients: RICHAMP_MAIL_TO (comma-separated) if set, else $POSTHOME/mail_recipients.txt
@@ -279,7 +282,7 @@ if [[ -z $mail_to ]]; then
     echo "No email recipients (set RICHAMP_MAIL_TO or fill $postprocessdir/mail_recipients.txt); no email sent"
 else
     # subject and text come from tools/unity/forecast_email.py (first line = subject)
-    mail_text=$(python3 $postprocessdir/tools/unity/forecast_email.py "$run_name" "$run_dir")
+    mail_text=$(python3 $postprocessdir/tools/unity/forecast_email.py "$run_name" "$run_dir" "$cycle")
     python3 $postprocessdir/tools/unity/send_mail.py -s "${mail_text%%$'\n'*}" -m "${mail_text#*$'\n'}" -t "$mail_to" \
         || echo "Email notification failed; files are still in $run_dir"
 fi
