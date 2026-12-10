@@ -83,7 +83,8 @@ if [ -f $RICHAMP_INDIR/fort.74.nc ]; then
     # --windFigureExists: one wind figure per station (<station>_wind.png: speed, direction, barbs, wind rose)
     checkWind="--fort74Exists true --wind $RICHAMP_INDIR/fort.74.nc --windFigureExists true"
 fi
-checkArgs="--tempDir $POST_TEMP_DIR/check/ --backgroundChoice $BACKGROUND_CHOICE --stations $WIND_STATIONS --waterExists true --water $RICHAMP_INDIR/fort.63.nc --surgeExists true --stofs auto $checkWind"
+# --unit both: metric axis on the left, the same axis in imperial (ft, mph) on the right
+checkArgs="--tempDir $POST_TEMP_DIR/check/ --backgroundChoice $BACKGROUND_CHOICE --stations $WIND_STATIONS --waterExists true --water $RICHAMP_INDIR/fort.63.nc --surgeExists true --stofs auto --unit both $checkWind"
 echo "[$(date +'%Y-%h-%d-T%H:%M:%S%z')] Check graphs: python3 $postprocessdir/generateGraphs.py $checkArgs"
 python3 $postprocessdir/generateGraphs.py $checkArgs || echo "Check graphs: generateGraphs.py failed"
 if [ -d graphs ]; then

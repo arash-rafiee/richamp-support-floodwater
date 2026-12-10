@@ -438,7 +438,8 @@ def main():
     )
     p.add_argument(
         "--unit", "--units", dest="unit", type=str, default="metric",
-        help="Units shown on the graphs and videos: metric (default; m, m/s, mm) or imperial (ft, mph, in). "
+        help="Units shown on the graphs and videos: metric (default; m, m/s, mm), imperial (ft, mph, in), "
+             "or both (metric axis on the left, the same axis in imperial on the right). "
              "Only the display changes; data and calculations stay metric"
     )
     p.add_argument(

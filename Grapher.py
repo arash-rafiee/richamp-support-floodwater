@@ -65,15 +65,46 @@ def setUnitSystem(name):
         UNIT_SYSTEM = "metric"
     elif name in ("imperial", "imperical", "us", "english"):
         UNIT_SYSTEM = "imperial"
+    elif name in ("both", "dual", "metric+imperial"):
+        UNIT_SYSTEM = "both"
     else:
-        raise ValueError("--unit must be metric or imperial, not " + repr(name))
-    if UNIT_SYSTEM == "imperial":
+        raise ValueError("--unit must be metric, imperial or both, not " + repr(name))
+    if UNIT_SYSTEM in ("imperial", "both"):
         installUnitConversion()
     return UNIT_SYSTEM
 
 
 def imperial():
     return UNIT_SYSTEM == "imperial"
+
+
+def addImperialAxis(ax):
+    """--unit both: keep the metric y axis on the left and add the same axis in imperial on the right.
+
+    Only axes whose y label has a metric unit (UNIT_LABEL_RULES) get one. Colour bars and axes
+    that already use the right side (a twinx partner, or a label already on the right) are skipped.
+    """
+    if getattr(ax, "richampImperialAxis", False) or hasattr(ax, "_colorbar"):
+        return
+    if ax.yaxis.get_label_position() == "right" or not ax.get_visible():
+        return
+    box = ax.get_position()
+    for other in ax.figure.axes:   # a twinx partner sits in exactly the same box
+        if other is not ax and not getattr(other, "richampImperialPartner", False) \
+                and np.allclose(other.get_position().bounds, box.bounds):
+            return
+    label = ax.yaxis.get_label().get_text()
+    for pattern, replacement, factor in UNIT_LABEL_RULES:
+        if re.search(pattern, label):
+            ax.richampImperialAxis = True
+            right = ax.secondary_yaxis("right", functions=(lambda v, f=factor: v * f,
+                                                            lambda v, f=factor: v / f))
+            right.richampImperialPartner = True
+            right.set_ylabel(re.sub(pattern, replacement, label, count=1),
+                             fontsize=ax.yaxis.label.get_fontsize())
+            right.tick_params(labelsize=ax.yaxis.get_ticklabels()[0].get_fontsize()
+                              if ax.yaxis.get_ticklabels() else None)
+            return
 
 
 def lengthText(meters, digits=2):
@@ -123,7 +154,12 @@ def convertAxisUnits(axis):
 
 
 def convertFigureUnits(fig):
-    """Convert every metric axis and colorbar of fig to imperial (no-op for metric)."""
+    """Convert every metric axis and colorbar of fig to imperial (no-op for metric).
+    --unit both: add an imperial axis on the right of each metric y axis instead."""
+    if UNIT_SYSTEM == "both":
+        for ax in list(fig.axes):
+            addImperialAxis(ax)
+        return
     if not imperial():
         return
     for ax in fig.axes:
@@ -865,7 +901,9 @@ def drawStationWindFigure(path, times, speed, fromDir, u, v, title, subtitle="",
 
     fig = plt.figure(figsize=WIND_FIGURE_SIZE)
     fig.richampBannerDrawn = True   # the heading below replaces the banner band
-    gs = fig.add_gridspec(3, 2, width_ratios=[2.6, 1], height_ratios=[1, 1, 1.3], hspace=0.12, wspace=0.1,
+    # --unit both puts an mph axis right of the speed panel: leave room for it before the rose
+    gs = fig.add_gridspec(3, 2, width_ratios=[2.6, 1], height_ratios=[1, 1, 1.3], hspace=0.12,
+                          wspace=0.2 if UNIT_SYSTEM == "both" else 0.1,
                           left=0.07, right=0.985, top=0.83, bottom=0.075)
     fig.suptitle(title, fontsize=15, fontweight="bold", y=0.985)
     if subtitle:
