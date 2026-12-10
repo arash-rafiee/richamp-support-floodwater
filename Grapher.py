@@ -78,6 +78,67 @@ def imperial():
     return UNIT_SYSTEM == "imperial"
 
 
+# ---------------------------------------------------------------------------
+# NWS coastal flood categories on the station water level graphs (--floodBands)
+# ---------------------------------------------------------------------------
+FLOOD_BANDS = False
+FLOOD_LEVELS_URL = "https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/{id}/{what}.json?units=metric"
+FLOOD_CATEGORIES = [("Minor", "nws_minor", "#fff3a6"), ("Moderate", "nws_moderate", "#ffd2a1"),
+                    ("Major", "nws_major", "#f7c6e8")]
+_floodLevelCache = {}
+
+
+def setFloodBands(on):
+    global FLOOD_BANDS
+    FLOOD_BANDS = bool(on)
+
+
+def floodLevels(stationId):
+    """[(name, level in m NAVD88, colour), ...] for a NOAA station, or None.
+
+    NOAA CO-OPS gives the NWS flood levels and the datums relative to the station datum (STND);
+    level - NAVD88 puts them in NAVD88, the datum of the graphs. Any failure (no network, a NEST
+    sensor, a station without published levels or without NAVD88) returns None: no bands.
+    """
+    if stationId in _floodLevelCache:
+        return _floodLevelCache[stationId]
+    result = None
+    try:
+        import urllib.request
+
+        def get(what):
+            with urllib.request.urlopen(FLOOD_LEVELS_URL.format(id=stationId, what=what), timeout=20) as r:
+                return json.loads(r.read().decode())
+        levels = get("floodlevels")
+        navd = {d["name"]: d["value"] for d in get("datums").get("datums", [])}.get("NAVD88")
+        if navd is not None:
+            found = [(name, float(levels[key]) - float(navd), color) for name, key, color in FLOOD_CATEGORIES
+                     if levels.get(key) is not None]
+            result = found or None
+    except Exception as error:
+        print(f"Flood levels for station {stationId} not available: {error}", flush=True)
+    _floodLevelCache[stationId] = result
+    return result
+
+
+def drawFloodBands(ax, stationId):
+    """Shade the NWS flood categories on a water level axes (m NAVD88) and label each level in m and ft.
+    The axes is stretched to show at least the minor level."""
+    levels = floodLevels(stationId) if (FLOOD_BANDS and stationId) else None
+    if not levels:
+        return
+    low, high = ax.get_ylim()
+    top = max(high, levels[0][1] + 0.12 * (levels[0][1] - low))
+    ax.set_ylim(low, top)
+    bounds = [level for _, level, _ in levels] + [max(top, levels[-1][1]) + 100.0]
+    for (name, level, color), upper in zip(levels, bounds[1:]):
+        ax.axhspan(level, upper, color=color, alpha=0.55, zorder=0, linewidth=0)
+        if level <= top:
+            ax.axhline(level, color="0.35", linewidth=0.8, zorder=1)
+            ax.text(0.005, level, f" {name}: {level:.2f} m ({level * FEET_PER_METER:.1f} ft) NAVD88",
+                    transform=ax.get_yaxis_transform(), ha="left", va="bottom", fontsize=9, color="0.2", zorder=2)
+
+
 def addImperialAxis(ax):
     """--unit both: keep the metric y axis on the left and add the same axis in imperial on the right.
 
@@ -3393,6 +3454,7 @@ class Grapher:
                     # Headroom above the highest crest so the legend sits clear of the data
                     low, high = ax.get_ylim()
                     ax.set_ylim(low, high + 0.15 * (high - low))
+                    drawFloodBands(ax, stationId)   # --floodBands: NWS flood categories, m NAVD88
                     ax.xaxis.set_major_locator(mdates.DayLocator(tz=timezone.utc))
                     ax.xaxis.set_major_formatter(plt.FuncFormatter(
                         lambda value, position: (lambda d: f"{d:%b} {d.day}")(mdates.num2date(value, tz=timezone.utc))))

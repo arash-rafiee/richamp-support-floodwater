@@ -1,5 +1,5 @@
 from Reader import Reader, Fort14Reader, Fort74Reader, Fort63Reader, Fort64Reader, GFSWindReader, GFSRainReader, PostWindReader, WaveReader
-from Grapher import Grapher, setUnitSystem
+from Grapher import Grapher, setUnitSystem, setFloodBands
 from DiffGrapher import DiffGrapher
 from GetBuoyWind import GetBuoyWind
 from GetBuoyWater import GetBuoyWater
@@ -443,6 +443,12 @@ def main():
              "Only the display changes; data and calculations stay metric"
     )
     p.add_argument(
+        "--floodBands", type=bool,
+        help="With --waterExists: shade the NWS coastal flood categories (minor, moderate, major) on each NOAA "
+             "station's water level graph, in m NAVD88, from the NOAA CO-OPS station metadata. The graph always "
+             "reaches at least the minor level. Stations without published levels are drawn as before"
+    )
+    p.add_argument(
         "--logFile", type=str,
         help="Run log to append to (default graphs/graph_run.log): header, everything printed, and a summary "
              "of the graphs made, notes, warnings and errors"
@@ -453,6 +459,7 @@ def main():
     args = p.parse_args()
     try:
         print("Graph units: " + setUnitSystem(args.unit), flush=True)
+        setFloodBands(bool(args.floodBands))
     except ValueError as error:
         p.error(str(error))
     if args.stofsExists and args.waterExists:

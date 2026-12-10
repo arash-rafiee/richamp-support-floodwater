@@ -84,7 +84,8 @@ if [ -f $RICHAMP_INDIR/fort.74.nc ]; then
     checkWind="--fort74Exists true --wind $RICHAMP_INDIR/fort.74.nc --windFigureExists true"
 fi
 # --unit both: metric axis on the left, the same axis in imperial (ft, mph) on the right
-checkArgs="--tempDir $POST_TEMP_DIR/check/ --backgroundChoice $BACKGROUND_CHOICE --stations $WIND_STATIONS --waterExists true --water $RICHAMP_INDIR/fort.63.nc --surgeExists true --stofs auto --unit both $checkWind"
+# --floodBands true: shade the NWS minor/moderate/major flood levels (m NAVD88, NOAA CO-OPS) on the water graphs
+checkArgs="--tempDir $POST_TEMP_DIR/check/ --backgroundChoice $BACKGROUND_CHOICE --stations $WIND_STATIONS --waterExists true --water $RICHAMP_INDIR/fort.63.nc --surgeExists true --stofs auto --unit both --floodBands true $checkWind"
 echo "[$(date +'%Y-%h-%d-T%H:%M:%S%z')] Check graphs: python3 $postprocessdir/generateGraphs.py $checkArgs"
 python3 $postprocessdir/generateGraphs.py $checkArgs || echo "Check graphs: generateGraphs.py failed"
 if [ -d graphs ]; then
