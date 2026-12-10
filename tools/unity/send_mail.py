@@ -44,8 +44,7 @@ SEND_BUDGET = 400
 
 
 class SMTP4(smtplib.SMTP):
-    """smtplib.SMTP over IPv4 only. Unity compute nodes have an IPv6 address but cannot reach
-    mail servers over IPv6 (the connection hangs), so a host with an IPv6 record timed out."""
+    """smtplib.SMTP over IPv4 only (the compute nodes' IPv6 route out is not to be relied on)."""
 
     def _get_socket(self, host, port, timeout):
         err = None
@@ -64,12 +63,18 @@ class SMTP4(smtplib.SMTP):
 
 
 def mx_hosts(domain):
-    """Mail servers for a domain, best first, using 'host', 'dig' or 'nslookup' (whichever exists)."""
+    """Mail servers for a domain, best first, using 'host', 'dig' or 'nslookup' (whichever exists).
+
+    They run without LD_LIBRARY_PATH: in the post-processing job the loaded modules (GCCcore 11.2.0)
+    put an old libstdc++ first, and all three tools then crash ("GLIBCXX_3.4.30 not found"). With no
+    mail servers found, the email went to the bare domain (the uri.edu web server) and timed out.
+    """
+    env = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD")}
     recs = []
     for cmd in (["host", "-t", "mx", domain], ["dig", "+short", "mx", domain],
                 ["nslookup", "-type=mx", domain]):
         try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=20).stdout
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=20, env=env).stdout
         except (OSError, subprocess.TimeoutExpired):
             continue
         for line in out.splitlines():
