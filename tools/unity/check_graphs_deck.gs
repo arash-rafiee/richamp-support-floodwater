@@ -5,7 +5,8 @@
  * "RICHAMP Check Graphs" email to Google Drive, in "RICHAMP Check Graphs/<run folder>/".
  * This script is separate from it: every few minutes it looks in those run folders and, for each
  * one that has graphs but no up-to-date deck, builds "<run>_check_graphs.pptx" in the same folder.
- * It reads no email and sends no email; stopping it never affects the relay.
+ * It reads no email; it emails a new deck only if DECK_RECIPIENTS is set (step 4). Stopping it
+ * never affects the relay.
  *
  * Setup (once):
  *   1. Either add it as a second file in the relay project (Files -> + -> Script, name
@@ -15,6 +16,10 @@
  *      "connect to an external service", used to download the .pptx). It builds the deck for the
  *      newest run folder; check it in Drive.
  *   3. Choose function "installDeck" -> Run. From then on it checks every DECK_CONFIG.minutes.
+ *   4. (Optional) Email each new deck: set Script property DECK_RECIPIENTS = a@x.edu, b@y.edu.
+ *      Project Settings is read-only once a project has over 50 properties; then paste a short
+ *      function that calls PropertiesService.getScriptProperties().setProperty('DECK_RECIPIENTS',
+ *      '...'), run it once and delete it. Delete the property to stop the emails.
  *   To stop: run "uninstallDeck".
  *
  * Deck: title slide, peak-surge table (surge_peaks.csv), maximum water level map, station map,
@@ -31,6 +36,11 @@ const DECK_CONFIG = {
   settleMinutes: 1,
   maxAgeDays: 3,       // folders whose newest graph is older than this are left alone
   keepSlides: false,   // also keep the Google Slides copy in the folder
+  // Email each new deck (as an attachment) to the list in Script property DECK_RECIPIENTS
+  // (comma-separated; kept out of this file because it is on GitHub). Not set = no email.
+  // Only real-time runs (GFS_/NHC_... folders dated within maxAgeDays); never a hand-run deck.
+  senderName: 'RICHAMP Unity notifier',
+  signature: 'Sincerely,\nArash Rafiee',
 };
 
 // page and look
@@ -58,7 +68,8 @@ function makeNewDecks() {
       const deck = files[deckName(folder.getName())];
       if (deck && deck.getDateCreated().getTime() > newestGraph) continue;   // up to date
       try {
-        makeCheckDeck(folder, folder.getName());
+        const pptx = makeCheckDeck(folder, folder.getName());
+        if (pptx) mailDeck(folder, pptx, newestGraph);
       } catch (e) {
         console.error('makeCheckDeck ' + folder.getName() + ': ' + e);
       }
@@ -188,10 +199,50 @@ function makeCheckDeck(folder, runName) {
     {headers: {Authorization: 'Bearer ' + ScriptApp.getOAuthToken()}}).getBlob();
   const name = deckName(runName);
   for (const it = folder.getFilesByName(name); it.hasNext();) it.next().setTrashed(true);
-  folder.createFile(blob.setName(name));
+  const pptx = folder.createFile(blob.setName(name));
   const slidesFile = DriveApp.getFileById(id);
   if (DECK_CONFIG.keepSlides) slidesFile.moveTo(folder); else slidesFile.setTrashed(true);
   console.log('Saved deck: ' + DECK_CONFIG.checkFolder + '/' + runName + '/' + name);
+  return pptx;
+}
+
+/** DECK_RECIPIENTS script property as a list ([] when not set). */
+function deckRecipients() {
+  const list = PropertiesService.getScriptProperties().getProperty('DECK_RECIPIENTS') || '';
+  return list.split(/[,;\s]+/).filter(s => s.includes('@'));
+}
+
+/**
+ * Email the new deck to DECK_RECIPIENTS, once per set of graphs, for real-time runs only
+ * (folder GFS_/NHC_YYYYMMDD_... dated within maxAgeDays; tests and old storms are skipped).
+ */
+function mailDeck(folder, pptx, newestGraph) {
+  const to = deckRecipients();
+  const runName = folder.getName();
+  if (!to.length) return;
+  const m = runName.match(/^(?:GFS|NHC|NAM|GDAS)_(\d{4})(\d{2})(\d{2})_/);
+  if (!m || (Date.now() - Date.UTC(+m[1], +m[2] - 1, +m[3])) / 864e5 > DECK_CONFIG.maxAgeDays) {
+    console.log('mailDeck: ' + runName + ' is not a current real-time run; not emailed');
+    return;
+  }
+  const props = PropertiesService.getScriptProperties();
+  const key = 'deckmail_' + runName + '_' + newestGraph;
+  if (props.getProperty(key)) return;   // these graphs were already emailed
+  props.setProperty(key, String(Date.now()));
+  const run = runWords(runName);
+  const body = ['Hello,', '',
+    `Attached are the check graphs for ${run} as a PowerPoint (peak surge table, maximum water ` +
+    'level map, and the water level and wind graphs at the NOAA stations).', '',
+    'They are also in Google Drive: ' + folder.getUrl(), '',
+    'These are for internal review by the modeling team.', '',
+    DECK_CONFIG.signature, '', '(This message was sent automatically when the graphs were ready.)'].join('\n');
+  GmailApp.sendEmail(to.join(','), 'RICHAMP Check Graphs (PowerPoint) - ' + run, body,
+                     {name: DECK_CONFIG.senderName, attachments: [pptx.getBlob()]});
+  console.log('Emailed deck for ' + runName + ' to ' + to.length + ' recipient(s)');
+  // forget keys older than 14 days
+  const all = props.getProperties();
+  Object.keys(all).filter(k => k.startsWith('deckmail_') && Date.now() - Number(all[k]) > 14 * 864e5)
+    .forEach(k => props.deleteProperty(k));
 }
 
 /**
