@@ -75,3 +75,6 @@ MeetingNotes/
 # email recipients (real addresses; the repository is public)
 mail_recipients.txt
 check_recipients.txt
+
+# written by windgfdl in the repo folder on hurricane (track) runs
+debug.dat
