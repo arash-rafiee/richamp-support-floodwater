@@ -1,38 +1,95 @@
-# richamp-support
+# richamp-support-floodwater
 
-## ASGS Post-Processing Setup Instructions on Hatteras & Unity
+Post-processing for the RICHAMP real-time storm-surge forecasts (ADCIRC, Rhode Island mesh ricv1).
+The forecasts run on Unity under The Water Institute's **Floodwater** system (ecflow). After each
+forecast, Floodwater calls `run.sh` in this folder, which makes:
 
-NOTE: You should already have set up an ASGS instance before you go through this setup. If you haven’t, do that first.
+- **Check graphs** for the modeling team: water level and surge at the NOAA gauges (with observations,
+  predicted tide, STOFS and NWS flood levels), the max inundation map, and wind at each station.
+- **Dashboard files** for the RICHAMP dashboard: `RICHAMP_wind.nc`, `RICHAMP_rain.nc`,
+  `RICHAMP_fort63.nc`, `RICHAMP_max_inundation.png`, `graphs/` and `properties/`.
+- Two **emails**: one with the check graphs, one saying the dashboard files are ready.
 
-1. Contact Josh Port (joshua_port@uri.edu) and ask him for the URI MetGet API key. If Josh is unavailable, try reaching out to Zach Cobell (zcobell@thewaterinstitute.org).
-2. Navigate to the output subfolder within your main ASGS directory (i.e. SCRIPTDIR/output)
-3. Run “git clone git@github.com:StormSurgeLive/richamp-support”. This will pull down the latest post-processing code from GitHub. The folder this command creates will henceforth be referred to as the “post-processing directory”.
-   - You should have already set up SSH keys for GitHub when you configured ASGS, but if not use “git clone https://github.com/StormSurgeLive/richamp-support” instead. You may also need to do some git configuration if you haven’t used it on hatteras yet. Git should prompt you if so. Just follow the instructions.
-   - If you ever need to pull down updates to the code in the future, you can do this via “git pull”.
-4. Copy the following two NetCDFs from /home/joshua_p/postprocess (Hatteras) or /work/pi_iginis_uri_edu/joshua_port_uri_edu/postprocess (Unity) to your richamp-support directory:
-   - gfs-roughness.nc
-   - NLCD_z0_RICHAMP_Reg_Grid.nc
-5. Copy the following two files from /projects/ees/dhs-crc/dcrowley/c_PWM/b_RIC_TEST (Hatteras) or /work/pi_iginis_uri_edu/joshua_port_uri_edu/postprocess (Unity) to your richamp-support directory:
-   - diag_parm.nml
-   - windgfdl
-6. From within ASGSH run the following:
-   - “pip3 install pandas pyproj requests scipy”
-   - “export METGET_API_KEY=[URI MetGet API key from step 1]”
-   - “export METGET_ENDPOINT=https://api.metget.zachcobell.com”
-7. Open your ASGS config file
-   - If you don’t know what your ASGS config file is, run “echo $ASGS_CONFIG” via ASGSH.
-8. Add "richamp-support/richamp_scale_and_subset.sh" to the front of the POSTPROCESS list and "richamp-support/richamp_scale_and_subset_post_init.sh" to the front of the INITPOST list. (Hatteras only through the end of #8) Also add at a minimum RICHAMP_fort63.nc, RICHAMP_wind.nc, Track.dbf, Track.shp, and Track.shx to the postAdditionalFiles list. createOPeNDAPFileList.sh and $OPENDAPPOST should already be in the POSTPROCESS list, but if not, add those after richamp_scale_and_subset.sh and add another line above that to set OPENDAPPOST=opendap_post2.sh. Save and close the file. The final configuration might look like this:
-   - OPENDAPPOST=opendap_post2.sh
-   - INITPOST=( richamp-support/richamp_scale_and_subset_post_init.sh )
-   - POSTPROCESS=( richamp-support/richamp_scale_and_subset.sh createOPeNDAPFileList.sh $OPENDAPPOST )
-   - postAdditionalFiles=( RICHAMP_fort63.nc RICHAMP_wind.nc Track.dbf Track.shp Track.shx )
-9. (Hatteras only) Open richamp_scale_and_subset.scr. Make the following changes:
-   - Uncomment the "##SBATCH --constraint=hatteras" and "##SBATCH -p lowpri" lines (i.e. change them from ## to #; one # is still needed)
-   - Comment out the "#SBATCH -p uri-cpu" line
-   - Either update output_dir to a directory to which the output files should be copied, or comment out the relevant cp command if you don't need the files to be copied
-10. (Unity only) First, run "module avail matlab" and take note of the available versions. Open richamp_scale_and_subset.scr. If needed, update the Matlab [VERSION] in "module load matlab/[VERSION]" to an existing module version everywhere it occurs in the script. Repeat this step for richamp_scale_and_subset_post_init.scr.
-    - The post-processing code has been tested on r2021b and r2022b. If neither of these versions exists, feel free to try another version. Just be aware that you may need to make updates to the relevant .m files if you encounter errors using untested versions of Matlab.
-11. Ensure that the output_dir variables in richamp_scale_and_subset.scr and richamp_scale_and_subset_post_init.scr are set appropriately. Both scripts can point to the same folder. That folder should exist, though, and be unique to an ASGS instance so files from different instances never overwrite each other. So, if you're configuring this post-processing code as part of a new instance, you may want to create another output folder and use that as your output_dir. If you do this, make sure to create subfolders within your output_dir for each ENSTORM scenario you configure in your config file (e.g. forecast, veerLeftEdge, veerRightEdge).
-12. You are now set up! Just run ASGS as you would normally.
-    - If you need to troubleshoot, refer to uri_post.[err/out] and uri_post_init.[err/out], which will be generated in the ASGS scenario directory, and richamp_scale_and_subset.sh.log and richamp_scale_and_subset_post_init.sh.log, which will be generated in the richamp-support folder. Keep in mind that the post_init code runs alongside the forecast, while the other post-processing code runs after the forecast.
-    - If you get stuck or find a bug, contact Josh Port (joshua_port@uri.edu).
+> Unity runs this folder as it is. Files the pipeline uses must not be moved or renamed.
+
+## How a forecast is processed
+
+```
+Floodwater (ecflow, forecast postprocessing task)
+└─ run.sh                                    reads $POST_ENV (PostEnv.sh), waits for the job below
+   └─ richamp_scale_and_subset_post_init.sh  sbatch the job script
+      └─ richamp_scale_and_subset_post_init.scr   (Slurm job, runs in this folder)
+         1. generateRunProperties.py        properties/run.properties (+ generateParametricInput.py for a track)
+            runFolderName.py                run folder name, e.g. GFS_20261210_18Z
+         2. generateGraphs.py  (check)      check graphs -> <run folder>/check_graphs, emailed
+         3. windgfdl                        only for hurricane-track runs (reads diag_parm.nml)
+            scale_and_subset.py             RICHAMP_wind.nc / RICHAMP_rain.nc (land roughness scaling)
+         4. generateGraphs.py  (dashboard)  graphs/ and RICHAMP_max_inundation.png
+         5. tools/subset_fort63_richamp.py  RICHAMP_fort63.nc
+         6. cp everything to $RICHAMP_OUTDIR/<run folder>
+         7. tools/unity/forecast_summary.py + forecast_email.py + send_mail.py   "files ready" email
+```
+
+Logs: `richamp_scale_and_subset_post_init.sh.log` in this folder, and the Slurm output.
+
+## Files in the top folder
+
+| Files | Used for |
+|---|---|
+| `run.sh`, `richamp_scale_and_subset_post_init.sh/.scr` | The entry point and the Slurm job above |
+| `generateGraphs.py`, `Grapher.py`, `DiffGrapher.py`, `basemap.py` | All graphs and maps |
+| `Reader.py`, `Dataset.py`, `Encoders.py`, `RunLog.py` | Reading model output, shared helpers |
+| `GetBuoyWater.py`, `GetBuoyWaves.py`, `GetBuoyWind.py`, `GetObsElevation.py`, `GetObsRain.py`, `GetStofsWater.py`, `GetRunup.py` | Observations (NOAA CO-OPS, NDBC, NEST) and STOFS |
+| `scale_and_subset.py`, `windgfdl`, `diag_parm.nml` | Wind and rain files for the dashboard |
+| `generateRunProperties.py`, `generateParametricInput.py`, `generateParametricRain.py`, `runFolderName.py` | Run properties, storm track and parametric rain, run folder name |
+| `NLCD_z0_RICHAMP_Reg_Grid.nc`, `gfs-roughness.nc` | Land and GFS roughness for the wind scaling |
+| `StateBorders.json`, `maps/vector/` | Map layers (made by `tools/fetch_vector_basemap.py`) |
+| `OBS_STATIONS.json` | The stations graphed in real time (set by `WIND_STATIONS` in PostEnv.sh) |
+| `CO-OPS_*_met.csv` | NOAA water levels, downloaded again on each run; the saved copy is the fallback |
+| `*_STATIONS.json` (NAPATREE, RUNUP, WINNAPAUG, HAWAII, MIDWEST) | Other station sets `generateGraphs.py --stations` can use |
+| `mail_recipients.example.txt`, `check_recipients.example.txt` | Templates for the recipient lists (the real lists are not in Git) |
+| `owi2wind.py`, `OceanweatherTo306.py` | OWI wind conversion, used by `gdas/` |
+| `MAP_BACKGROUND_BOUNDS.txt` | Map bounds for `tools/pc_dashboard/wind_video.py` |
+| `localGenerator.sh`, `scriptgraph.sh` | Example `generateGraphs.py` runs by hand |
+
+## Settings (PostEnv.sh on Unity, not in this repo)
+
+`run.sh` reads the file named by `$POST_ENV`. It sets, among others:
+
+| Variable | Meaning |
+|---|---|
+| `POSTHOME` | This folder |
+| `POST_TEMP_DIR` | Scratch folder for temporary files |
+| `RICHAMP_OUTDIR` | Where each run folder is copied |
+| `WIND_STATIONS` | Station file, normally `OBS_STATIONS.json` |
+| `BACKGROUND_CHOICE` | Map background, e.g. `RHODE_ISLAND_CHAMP` |
+| `GRAPH_ADCIRC`, `GRAPH_GFS`, `GRAPH_RAIN`, `GRAPH_POST`, `GRAPH_OBS`, `GRAPH_WAVES`, `GRAPH_WATER` | Which dashboard graphs to make (`True`/`False`) |
+| `RICHAMP_MAIL_TO` | Optional; otherwise `mail_recipients.txt` in this folder |
+
+## Other folders
+
+| Folder | What is in it |
+|---|---|
+| `tools/unity/` | Email scripts used by the job; `gmail_slurm_relay.gs` and `check_graphs_deck.gs` run in Google Apps Script (Drive copy, check-graph deck) |
+| `tools/wind_validation/`, `tools/nest/` | Wind validation against observations; NEST sensor data |
+| `tools/pc_dashboard/`, `tools/wind_slides/` | Running the dashboard steps and wind figures on a PC |
+| `tools/adcirc_inputs/` | ADCIRC input helpers (fort.20) |
+| `tools/` (other) | Basemap download, pond time series, station CSV export |
+| `gdas/` | GDAS forcing in OWI format (see `gdas/README.md`) |
+| `legacy/` | Old MATLAB, runup and spectrum code, backups and old run outputs; nothing here is used (see `legacy/README.md`) |
+
+## Updating the code on Unity
+
+The live job script on Unity has local Slurm reservation lines that are not in Git. Keep them when pulling:
+
+```bash
+cd $POSTHOME
+git stash && git pull && git stash pop
+```
+
+Do not pull while a `pst_init` job is running (`squeue -u $USER`). Test changes on scratch first,
+not in the live folder.
+
+## Environment
+
+Use the Unity `floodwater` conda environment. Do not install packages into it.
